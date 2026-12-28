@@ -1,80 +1,87 @@
 # Infrared
 
-Un binario Go per distribuire file e immagini Docker a macchine Linux e macOS.
-Ogni client apre una connessione verso il server e sceglie localmente i componenti da seguire.
-Il server espone in lettura un catalogo e i relativi download. Chi pubblica usa il filesystem del server.
+[Italiano](README_IT.md)
 
-## Prova locale
+Infrared distributes files and Docker images to Linux and macOS machines. A single Go
+binary runs as either the server or the client. Each client connects to the server
+and uses its local configuration to decide which components to track. The server
+provides read-only access to the release catalog and downloads. Publishers write
+directly to the server's filesystem.
 
-Servono Go 1.24 o successivo e, per le immagini, la CLI Docker con accesso al daemon.
-Compila dalla radice del progetto. Per provare il trasferimento usa tre terminali nella stessa directory.
+## Try it locally
 
-Nel primo terminale pubblica un file e avvia il server.
+You'll need Go 1.24 or later. To work with Docker images, you'll also need the Docker
+CLI and access to a Docker daemon. Open three terminals in the project root.
+
+In the first terminal, build Infrared, publish a file, and start the server.
 
 ```sh
 go build -o infrared .
-export INFRARED_TOKEN=solo-per-prova-locale
-echo 'prima build' > /tmp/infrared-demo.txt
+export INFRARED_TOKEN=local-test-only
+echo 'first build' > /tmp/infrared-demo.txt
 ./infrared publish -file /tmp/infrared-demo.txt demo@1.0.0
 ./infrared serve
 ```
 
-Nel secondo terminale avvia un client che controlla il catalogo ogni cinque secondi.
+In the second terminal, start a client that checks the catalog every five seconds.
 
 ```sh
-export INFRARED_TOKEN=solo-per-prova-locale
+export INFRARED_TOKEN=local-test-only
 ./infrared list
 ./infrared install -out ./demo.txt -interval 5s demo
 ```
 
-Da un terzo terminale, nella stessa directory, pubblica la seconda versione.
+In the third terminal, publish a second version.
 
 ```sh
-echo 'seconda build' > /tmp/infrared-demo.txt
+echo 'second build' > /tmp/infrared-demo.txt
 ./infrared publish -file /tmp/infrared-demo.txt demo@1.1.0
 ```
 
-Entro il controllo successivo `demo.txt` conterrà la seconda build. Ferma il client con Ctrl+C.
-Per ripristinare la prima versione esegui `./infrared install -out ./demo.txt demo@1.0.0`.
+After the next check, `demo.txt` should contain `second build`. Stop the client with
+Ctrl+C. To roll back to the first version, run `./infrared install -out ./demo.txt demo@1.0.0`.
 
-## Server e VPS
+## Set up the server and VPS clients
 
-Compila per la piattaforma di destinazione. Ad esempio, per una VPS Linux x86-64:
+Build for the target platform. For an x86-64 Linux VPS, run the following command.
 
 ```sh
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o infrared-linux-amd64 .
 ```
 
-Copia il binario sulla VPS come `/usr/local/bin/infrared`. Per ARM64 usa `GOARCH=arm64`.
-Usa un token casuale condiviso tra server e client, per esempio generato una volta con
-`openssl rand -hex 32`. Configura `INFRARED_TOKEN` nell'ambiente dei processi.
+Copy the binary to the VPS as `/usr/local/bin/infrared`. For ARM64, use `GOARCH=arm64`.
 
-Sul server, esegui `serve` e `publish` con lo stesso utente e la stessa directory dati.
-Il server legge le nuove pubblicazioni senza riavvio. Per l'accesso remoto usa un certificato
-valido per il nome DNS del server, con la relativa catena e chiave privata.
+Generate a random token once with `openssl rand -hex 32`. Set `INFRARED_TOKEN` to
+the same value in the environment of the server and each client.
+
+On the server, run `serve` and `publish` under the same user account and point them
+at the same data directory. New releases become available immediately. For remote
+access, use a certificate valid for the server's DNS name, along with its certificate
+chain and private key.
 
 ```sh
 infrared serve -data /srv/infrared -listen :8443 -cert /etc/infrared/fullchain.pem -key /etc/infrared/key.pem
 ```
 
-Con un reverse proxy HTTPS sulla stessa macchina puoi usare il listener predefinito
-`127.0.0.1:8080`. Imposta sulle VPS l'URL esterno e lo stesso token del server.
+If you run an HTTPS reverse proxy on the same host, you can use the default listener
+at `127.0.0.1:8080`. On each VPS, set the public server URL and check the catalog.
 
 ```sh
 export INFRARED_URL=https://infrared.example.org:8443
 infrared list
 ```
 
-Tutti i client con il token possono leggere l'intero catalogo. Limita la scrittura nella
-directory dati agli operatori che possono distribuire software alle VPS. Il client verifica
-dimensione e SHA-256 rispetto al catalogo ricevuto tramite HTTPS. Il server è la fonte
-di fiducia anche per l'autoaggiornamento.
+Every client with the token can read the entire catalog. Restrict write access to
+the data directory to operators authorized to deploy software to the VPS clients.
+The client checks each download's size and SHA-256 digest against the catalog it
+receives over HTTPS. It also trusts the server to supply updates to Infrared itself.
 
-## Un agente per macchina
+## Run one agent per machine
 
-Copia [client.example.yaml](client.example.yaml) in `/etc/infrared/client.yaml` e adattalo
-alla VPS. Salva il token in `INFRARED_TOKEN`. Il campo `server` ha la precedenza su
-`INFRARED_URL`. Se mancano entrambi, l'agente contatta `http://127.0.0.1:8080`.
+Copy [client.example.yaml](client.example.yaml) to `/etc/infrared/client.yaml` and
+customize it for the machine. Keep the token in `INFRARED_TOKEN`. The `server` field
+takes precedence over `INFRARED_URL`. If both are unset, the agent connects to
+`http://127.0.0.1:8080`.
 
 ```yaml
 interval: 5m
@@ -91,152 +98,162 @@ images:
       service: web
 ```
 
-Per applicare tutte le voci una sola volta, comprese le azioni di riavvio configurate, esegui
-`infrared agent -config /etc/infrared/client.yaml -once`. Il comando termina con errore se
-almeno una voce fallisce. Per avviare il controllo continuo usa un solo processo in primo piano.
+To apply every entry once, including any configured restarts, run
+`infrared agent -config /etc/infrared/client.yaml -once`. The command exits with
+an error if any entry fails. For continuous updates, run one foreground process.
 
 ```sh
 infrared agent -config /etc/infrared/client.yaml
 ```
 
-L'agente legge il file all'avvio e controlla subito tutti i componenti. Condivide il catalogo
-tra le voci da controllare insieme. Se una build manca o un download richiede tempo, gli altri
-componenti proseguono. L'agente ritenta gli aggiornamenti falliti al controllo successivo.
+The agent reads the file at startup and checks all components immediately. Entries
+due for a check at the same time share one catalog request. Other components keep
+updating even if a build is missing or a download is slow. The agent retries failed
+updates at the next scheduled check.
 
-| Campo | Comportamento |
+| Field | Behavior |
 | --- | --- |
-| `name` | Nome univoco nel catalogo, senza `@versione`. |
-| `version` | Se omesso segue la versione più alta. Un valore come `1.2.0` mantiene quella versione a ogni controllo, anche per un rollback. |
-| `interval` | Intervallo generale di 5 minuti per impostazione predefinita. Ogni voce può indicare una durata positiva come `30s`, `2m` o `1h`. |
-| `builds[].out` | File di destinazione obbligatorio. I percorsi relativi nel file YAML partono dalla directory del file stesso. |
-| `builds[].exec` | Con `true` installa il file con permessi 0755, altrimenti 0644. |
-| `builds[].systemd` | Servizio da riavviare dopo l'installazione. Ometti il campo per installare soltanto la build. |
-| `images[].compose` | Specifica `file` e `service` per ricreare il servizio. Ometti la sezione per caricare soltanto l'immagine. Nel servizio usa `image: ${INFRARED_IMAGE}`. |
-| `self_update` | Con `true` l'agente segue anche il binario Infrared all'intervallo generale. Il valore predefinito è `false`. |
+| `name` | Unique catalog name without the `@version` suffix. |
+| `version` | Omit to track the highest version. Set a value such as `1.2.0` to keep that version installed or roll back to it. |
+| `interval` | Defaults to 5 minutes. Each entry can override the global interval with a positive duration such as `30s`, `2m`, or `1h`. |
+| `builds[].out` | Required destination file. The agent resolves relative paths from the directory containing the YAML file. |
+| `builds[].exec` | Set to `true` for file permissions of 0755. The default is 0644. |
+| `builds[].systemd` | Service to restart after installation. Omit to install the build only. |
+| `images[].compose` | Set `file` and `service` to recreate a service. Use `image: ${INFRARED_IMAGE}` in its Compose definition. Omit this section to load the image only. |
+| `self_update` | Set to `true` to check for Infrared updates at the global interval. Defaults to `false`. |
 
-Il client rifiuta campi sconosciuti, nomi ripetuti, destinazioni duplicate e più immagini
-assegnate allo stesso servizio nello stesso file Compose. Dopo una modifica al file YAML
-riavvia l'agente. Se usavi i comandi periodici per i singoli componenti, fermali prima
-di gestire le stesse destinazioni con l'agente.
+The client rejects unknown fields, duplicate names, duplicate destinations, and
+multiple images assigned to the same service in the same Compose file. Restart the
+agent after editing the YAML file. If you already run periodic commands for individual
+components, stop them before the agent takes over those destinations.
 
-## Build
+## Publish and install builds
 
-Sul server pubblica un singolo file, ad esempio un eseguibile o un archivio.
+On the server, publish a single file, such as an executable or an archive.
 
 ```sh
 infrared publish -data /srv/infrared -file ./dist/api api-linux-amd64@1.2.0
 ```
 
-Sulla VPS scegli una versione precisa oppure segui gli aggiornamenti.
+On the VPS, install a specific version or follow new releases.
 
 ```sh
 infrared install -exec -out /opt/api/api api-linux-amd64@1.2.0
 infrared install -exec -out /opt/api/api -interval 5m api-linux-amd64
 ```
 
-Le opzioni precedono il nome. Ogni versione `X.Y.Z` è immutabile. Il client sceglie
-la versione numericamente più alta, quindi 1.10.0 segue 1.9.0. Per bloccare una versione
-o effettuare un rollback, arresta il controllo periodico e specifica `@X.Y.Z`.
+Place options before the component name. Each `X.Y.Z` release is immutable. The
+client compares versions numerically, so 1.10.0 follows 1.9.0. To pin a version
+or roll back, stop the periodic check and specify `@X.Y.Z`.
 
-Il client verifica il contenuto locale prima di scaricare e sostituisce il file con
-una rinomina atomica nella stessa directory. I permessi sono 0644 oppure 0755 con `-exec`.
-Gli archivi restano file singoli. Un servizio già in esecuzione usa il nuovo binario al riavvio.
+The client checks the local file before downloading a replacement. It installs the
+new file with an atomic rename in the same directory. File permissions default to
+0644 and change to 0755 with `-exec`. Archives stay packed. A running service picks
+up the new executable when it restarts.
 
-## Immagini Docker
+## Publish and load Docker images
 
-Sul server pubblica un'immagine locale con tag. Scegli un nome di catalogo distinto per
-ogni piattaforma e pubblica immagini compatibili con le VPS di destinazione.
+On the server, publish a tagged local image. Use a distinct catalog name for each
+platform and choose images compatible with the target machines.
 
 ```sh
 infrared publish -data /srv/infrared -image api:1.2.0 api-docker-amd64@1.2.0
 ```
 
-Sulla VPS importa l'immagine una volta oppure segui le nuove versioni.
+On the VPS, load the image once or follow new releases.
 
 ```sh
 infrared load api-docker-amd64@1.2.0
 infrared load -interval 5m api-docker-amd64
 ```
 
-Infrared usa `docker image save` e `docker image load`. Il client confronta l'ID del
-tag locale con quello pubblicato e usa la directory temporanea per l'archivio.
-I container già avviati continuano a usare l'immagine precedente fino alla ricreazione.
+Infrared uses `docker image save` and `docker image load`. The client compares the
+image ID for the local tag with the published ID and stores the archive in the
+temporary directory during the transfer. Running containers keep using the previous
+image until you recreate them.
 
-## Riavvio automatico per componente
+## Configure automatic restarts per component
 
-Le opzioni di attivazione si applicano a ciascuna voce YAML o al singolo comando
-`install` o `load` della VPS.
+On each VPS, configure restarts for individual YAML entries or pass the corresponding
+options to `install` or `load`.
 
-### Servizio systemd
+### Restart a systemd service
 
 ```sh
 infrared install -exec -out /opt/api/api -systemd api.service -interval 5m api-linux-amd64
 ```
 
-Dopo aver sostituito il file, Infrared esegue `systemctl restart` sull'unità indicata.
-Il servizio deve già esistere. L'utente del client deve poterlo riavviare senza
-richieste interattive. Il comando avvia anche un servizio fermo.
+After replacing the file, Infrared runs `systemctl restart` on the specified unit.
+The service must already exist, and the client user must be able to restart it
+without an interactive prompt. This command also starts a stopped service.
 
-### Servizio Docker Compose
+### Recreate a Docker Compose service
 
-Nel file del progetto, ad esempio `/opt/stack/compose.yaml`, usa la variabile
-`INFRARED_IMAGE` per il servizio da aggiornare. Infrared le assegna il riferimento
-completo pubblicato sul server, ad esempio `api:1.2.0`, durante i comandi Compose.
+In the project's Compose file, such as `/opt/stack/compose.yaml`, use the
+`INFRARED_IMAGE` variable for the service you want to update. When running Compose,
+Infrared sets this variable to the full image reference published on the server,
+such as `api:1.2.0`.
 
 ```yaml
 services:
   api:
-    image: ${INFRARED_IMAGE:?Imposta INFRARED_IMAGE}
+    image: ${INFRARED_IMAGE:?Set INFRARED_IMAGE}
 ```
 
 ```sh
 infrared load -compose-file /opt/stack/compose.yaml -compose-service api -interval 5m api-docker-amd64
 ```
 
-Il client controlla l'ID dell'immagine caricata e verifica con `docker compose config`
-che il servizio usi quel tag. Poi esegue `up -d --no-deps --force-recreate --no-build --pull never api`.
-Compose può anche creare il servizio al primo avvio. Per i comandi Compose manuali
-imposta `INFRARED_IMAGE` nella shell o nel file `.env` del progetto.
+The client checks the loaded image ID and uses `docker compose config` to verify
+that the selected service uses the published tag. It then runs
+`up -d --no-deps --force-recreate --no-build --pull never api`. Compose can also
+create the service on the first run. When running Compose manually, set
+`INFRARED_IMAGE` in your shell or in the project's `.env` file.
 
-### Controlli e nuovi tentativi
+### When restarts run and how retries work
 
-L'azione scatta alla prima installazione, a ogni sostituzione effettiva e al rollback.
-Se il file o l'immagine sono già presenti, il client salta l'azione, salvo un tentativo
-precedente fallito. Se l'attivazione fallisce, il client conserva l'aggiornamento e
-registra il suo SHA-256 nella cache dell'utente sotto `infrared/`. Con `-interval`
-riprova al controllo successivo. In modalità singola restituisce un errore e puoi
-ripetere lo stesso comando con lo stesso utente e la stessa cache.
+Infrared runs the configured action on the first installation, whenever it replaces
+a file or image, and on rollback. If the file or image is already up to date, the
+client skips the action unless a previous attempt failed.
 
-## Aggiornamento di Infrared
+If the restart or recreation fails, the client keeps the update and records its
+SHA-256 digest under `infrared/` in the user's cache directory. The agent and
+commands running with `-interval` retry the action at the next check. A one-time
+command returns an error. To retry, run the same command with the same user and cache.
 
-Il nome riservato per convenzione è `infrared-GOOS-GOARCH`. Compila dalla radice
-del modulo con `go build .` oppure con il comando di compilazione per Linux qui sopra.
-Sul server pubblica il binario per ciascuna piattaforma.
+## Update Infrared
+
+By convention, Infrared looks for releases named `infrared-GOOS-GOARCH`. Build
+from the module root with `go build .` or use the Linux build command above.
+Publish a binary for each target platform on the server.
 
 ```sh
 infrared publish -data /srv/infrared -file ./infrared-linux-amd64 infrared-linux-amd64@1.1.0
 ```
 
-Per aggiornare l'agente imposta `self_update: true` nel file YAML. Dopo la sostituzione
-del binario l'agente attende i lavori in corso e si riavvia con gli stessi argomenti.
-Con `-once` termina dopo l'installazione. Per aggiornare manualmente il client puoi
-eseguire `infrared self-update`. L'utente deve poter
-scrivere nella directory del binario. Il comando controlla il percorso del programma
-nei metadati Go, sistema e architettura, sostituisce il file e, in modalità periodica,
-riesegue il processo di aggiornamento. Gli altri processi Infrared useranno la nuova
-versione al loro prossimo avvio. Il confronto con la release più alta si basa sul
-contenuto del binario locale. Pubblica prima la versione in uso per evitare di
-tornare a una build più vecchia presente sul server.
+Set `self_update: true` in the YAML file to enable agent updates. After replacing
+its binary, the agent waits for active jobs to finish and restarts with the same
+arguments. With `-once`, it exits after installation. To update the client manually,
+run `infrared self-update`.
 
-## Esecuzione continua con systemd
+The user running Infrared needs write access to the binary's directory. Infrared
+checks the program path, operating system, and architecture in the Go build metadata
+before replacing the file. In periodic mode, the updater restarts itself. Other
+Infrared processes pick up the new version the next time they start.
 
-Crea una sola unità `/etc/systemd/system/infrared-agent.service` per la VPS. L'utente
-`infrared` deve poter scrivere nelle destinazioni delle build, riavviare i servizi
-selezionati e accedere a Docker e ai file Compose per le immagini configurate.
+Infrared compares the contents of the local binary with the highest release on
+the server. Publish the version you currently run before enabling updates to avoid
+rolling back to an older build.
+
+## Run the agent as a systemd service
+
+Create one unit per VPS at `/etc/systemd/system/infrared-agent.service`. The
+`infrared` user needs permission to write to the build destinations, restart the
+selected services, and access Docker and the Compose files for the configured images.
 
 ```ini
 [Unit]
-Description=Infrared - aggiornamento di build e immagini
+Description=Infrared - Update builds and Docker images
 After=network-online.target
 Wants=network-online.target
 
@@ -253,8 +270,9 @@ RestartSec=15s
 WantedBy=multi-user.target
 ```
 
-In `/etc/infrared/client.env` imposta `INFRARED_TOKEN=valore` con permessi 0600.
-Con il binario e il file YAML già installati, avvia il servizio e controlla i log.
+Set `INFRARED_TOKEN=your-token` in `/etc/infrared/client.env` and set the file's
+permissions to 0600. Once the binary and YAML file are in place, start the service
+and follow its logs.
 
 ```sh
 systemctl daemon-reload
@@ -262,16 +280,16 @@ systemctl enable --now infrared-agent.service
 journalctl -u infrared-agent.service -f
 ```
 
-Dopo aver modificato il file YAML, esegui `systemctl restart infrared-agent.service`.
+After editing the YAML file, run `systemctl restart infrared-agent.service`.
 
-## Verifica
+## Run the tests
 
 ```sh
 go test -race ./...
 go vet ./...
 ```
 
-I test usano server temporanei su localhost e directory isolate. Coprono autenticazione,
-versionamento, scritture interrotte, installazioni ripetute, rollback, download corrotti,
-controllo periodico, validazione YAML, aggiornamenti simultanei, errori parziali,
-riavvii selettivi e rifiuto di un autoaggiornamento non valido.
+The tests use temporary servers on localhost and isolated directories. They cover
+authentication, version selection, interrupted writes, repeated installations,
+rollback, corrupted downloads, periodic checks, YAML validation, concurrent updates,
+partial failures, selective restarts, and rejection of invalid self-updates.
