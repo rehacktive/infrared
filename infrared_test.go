@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -12,9 +13,18 @@ import (
 	"time"
 )
 
+func testHandler(t *testing.T, s store) http.Handler {
+	t.Helper()
+	h, err := s.routes("secret", accessPolicy{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
 func testClient(t *testing.T, s store) *client {
 	t.Helper()
-	server := httptest.NewTLSServer(s.handler("secret"))
+	server := httptest.NewTLSServer(testHandler(t, s))
 	t.Cleanup(server.Close)
 	c, err := newClient(server.URL, "secret", time.Minute)
 	if err != nil {
@@ -60,7 +70,7 @@ func TestInstallAndRollback(t *testing.T) {
 		}
 	}
 	// The CLI uses the system trust store. Exercise it over loopback HTTP.
-	server := httptest.NewServer(s.handler("secret"))
+	server := httptest.NewServer(testHandler(t, s))
 	defer server.Close()
 	t.Setenv("INFRARED_URL", server.URL)
 	if err := run(ctx, args); err != nil {
@@ -140,7 +150,7 @@ func TestStoreAndAuth(t *testing.T) {
 	if _, err := newClient("http://example.org", "x", time.Second); err == nil {
 		t.Fatal("remote plaintext URL")
 	}
-	if err := s.serve(t.Context(), ":8080", "", "", "secret", pushPolicy{}); err == nil {
+	if err := s.serve(t.Context(), ":8080", "", "", "secret", accessPolicy{}); err == nil {
 		t.Fatal("remote plaintext listener")
 	}
 }

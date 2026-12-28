@@ -21,15 +21,15 @@ const usage = `Infrared • distribuzione di build e immagini Docker
 
   infrared publish [-data DIR] (-file FILE | -image REPO:TAG) NOME@X.Y.Z
   infrared push (-file FILE | -image REPO:TAG) NOME@X.Y.Z
-  infrared push-token
-  infrared serve [-data DIR] [-listen HOST:PORT] [-cert FILE -key FILE] [-publishers FILE] [-max-push-bytes N]
+  infrared client-token
+  infrared serve [-data DIR] [-listen HOST:PORT] [-cert FILE -key FILE] [-clients FILE [-web]] [-max-push-bytes N]
   infrared list
   infrared agent -config FILE [-once]
   infrared install -out FILE [-exec] [-systemd UNIT] [-interval 5m] NOME[@X.Y.Z]
   infrared load [-compose-file FILE -compose-service SERVIZIO] [-interval 5m] NOME[@X.Y.Z]
   infrared self-update [-interval 5m]
 
-Imposta INFRARED_URL per il client, INFRARED_TOKEN per la lettura e INFRARED_PUSH_TOKEN per il push.
+Imposta INFRARED_URL e INFRARED_TOKEN sul client. INFRARED_PUSH_TOKEN ha precedenza per il push.
 agent resta attivo salvo -once. Gli altri comandi senza -interval effettuano un solo controllo.`
 
 func main() {
@@ -50,11 +50,14 @@ func run(ctx context.Context, args []string) error {
 	command := args[0]
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	switch command {
-	case "push-token":
+	case "client-token", "read-token", "push-token":
 		if len(args) != 1 {
-			return errors.New("uso: infrared push-token")
+			return fmt.Errorf("uso: infrared %s", command)
 		}
-		return generatePushToken(os.Stdout)
+		if command == "push-token" {
+			return generateToken(os.Stdout, "INFRARED_PUSH_TOKEN")
+		}
+		return generateToken(os.Stdout, "INFRARED_TOKEN")
 	case "publish", "push":
 		var data string
 		if command == "publish" {
@@ -114,8 +117,11 @@ func run(ctx context.Context, args []string) error {
 		addr := flags.String("listen", "127.0.0.1:8080", "indirizzo di ascolto")
 		cert := flags.String("cert", "", "certificato TLS")
 		key := flags.String("key", "", "chiave TLS")
-		var policy pushPolicy
-		flags.StringVar(&policy.path, "publishers", "", "file YAML dei client autorizzati al push")
+		var policy accessPolicy
+		web := flags.Bool("web", false, "abilita /admin/ con -clients e INFRARED_ADMIN_TOKEN")
+		flags.StringVar(&policy.clients, "clients", "", "file YAML con permessi read e write per client")
+		flags.StringVar(&policy.readers, "readers", "", "file di lettura nel formato precedente")
+		flags.StringVar(&policy.publishers, "publishers", "", "file di pubblicazione nel formato precedente")
 		flags.Int64Var(&policy.maxBytes, "max-push-bytes", 10<<30, "dimensione massima di ogni push in byte")
 		if err := flags.Parse(args[1:]); err != nil {
 			return err
@@ -123,9 +129,20 @@ func run(ctx context.Context, args []string) error {
 		if flags.NArg() != 0 {
 			return errors.New("argomenti inattesi per serve")
 		}
-		token, err := readToken()
-		if err != nil {
-			return err
+		if *web {
+			admin := os.Getenv("INFRARED_ADMIN_TOKEN")
+			if policy.clients == "" || !validDigest.MatchString(admin) {
+				return errors.New("-web richiede -clients e INFRARED_ADMIN_TOKEN (64 cifre esadecimali minuscole)")
+			}
+			policy.adminHash = tokenHash(admin)
+		}
+		var token string
+		if policy.clients == "" && policy.readers == "" {
+			var err error
+			token, err = readToken()
+			if err != nil {
+				return err
+			}
 		}
 		return store(*data).serve(ctx, *addr, *cert, *key, token, policy)
 	case "agent":
@@ -166,7 +183,7 @@ func toolEnvironment() []string {
 	env := os.Environ()
 	filtered := env[:0]
 	for _, item := range env {
-		if !strings.HasPrefix(item, "INFRARED_TOKEN=") && !strings.HasPrefix(item, "INFRARED_PUSH_TOKEN=") {
+		if !strings.HasPrefix(item, "INFRARED_TOKEN=") && !strings.HasPrefix(item, "INFRARED_PUSH_TOKEN=") && !strings.HasPrefix(item, "INFRARED_ADMIN_TOKEN=") {
 			filtered = append(filtered, item)
 		}
 	}

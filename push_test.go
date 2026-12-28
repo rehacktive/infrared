@@ -20,7 +20,7 @@ func grant(token string) string {
 
 func TestRemotePush(t *testing.T) {
 	var output bytes.Buffer
-	if err := generatePushToken(&output); err != nil {
+	if err := generateToken(&output, "INFRARED_PUSH_TOKEN"); err != nil {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(output.String()), "\n")
@@ -29,7 +29,7 @@ func TestRemotePush(t *testing.T) {
 		t.Fatal("invalid push credentials")
 	}
 	s := store(t.TempDir())
-	policy := pushPolicy{path: writeYAML(t, grant(token)), maxBytes: 1024}
+	policy := accessPolicy{publishers: writeYAML(t, grant(token)), maxBytes: 1024}
 	h, err := s.routes("reader", policy)
 	if err != nil {
 		t.Fatal(err)
@@ -70,7 +70,7 @@ func TestPushPermissions(t *testing.T) {
 	reader := strings.Repeat("b", 64)
 	s := store(t.TempDir())
 	path := writeYAML(t, grant(token))
-	policy := pushPolicy{path: path, maxBytes: 8}
+	policy := accessPolicy{publishers: path, maxBytes: 8}
 	h, err := s.routes(reader, policy)
 	if err != nil {
 		t.Fatal(err)
@@ -88,7 +88,7 @@ func TestPushPermissions(t *testing.T) {
 			t.Fatalf("%s: got %d, want %d", name, rec.Code, want)
 		}
 	}
-	disabled, err := s.routes(reader, pushPolicy{})
+	disabled, err := s.routes(reader, accessPolicy{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func TestPushPermissions(t *testing.T) {
 	put(h, token, "infrared-linux-amd64", "build", http.StatusForbidden)
 	put(h, token, "app", "wrong", http.StatusBadRequest)
 	put(h, token, "app", "oversized", http.StatusRequestEntityTooLarge)
-	if all, err := s.list(); err != nil || len(all) != 0 {
+	if all, err := s.list(clientGrant{fullCatalog: true}); err != nil || len(all) != 0 {
 		t.Fatal("unexpected publication", all, err)
 	}
 	put(h, token, "app", "build", http.StatusCreated)
@@ -139,7 +139,7 @@ func TestPushPermissions(t *testing.T) {
 func TestPushImageTLS(t *testing.T) {
 	token := strings.Repeat("e", 64)
 	dest := store(t.TempDir())
-	h, err := dest.routes("reader", pushPolicy{path: writeYAML(t, grant(token)), maxBytes: 4096})
+	h, err := dest.routes("reader", accessPolicy{publishers: writeYAML(t, grant(token)), maxBytes: 4096})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func TestPushImageTLS(t *testing.T) {
 	if second != nil || first == nil || !strings.Contains(first.Error(), "409") {
 		t.Fatal(first, second)
 	}
-	all, err := dest.list()
+	all, err := dest.list(clientGrant{fullCatalog: true})
 	if err != nil || len(all) != 1 || all[0] != r {
 		t.Fatal(all, err)
 	}

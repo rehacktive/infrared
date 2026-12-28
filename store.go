@@ -129,14 +129,26 @@ func (s store) publish(r release, write func(io.Writer) error) (release, error) 
 	return r, nil
 }
 
-func (s store) list() ([]release, error) {
+func (s store) metadata(name, version string) (release, error) {
+	data, err := os.ReadFile(filepath.Join(s.path(name, version), "release.json"))
+	if err != nil {
+		return release{}, err
+	}
+	var r release
+	if json.Unmarshal(data, &r) != nil || r.validate() != nil || r.Name != name || r.Version != version {
+		return release{}, fmt.Errorf("metadati non validi per %s@%s", name, version)
+	}
+	return r, nil
+}
+
+func (s store) list(g clientGrant) ([]release, error) {
 	names, err := os.ReadDir(string(s))
 	if err != nil {
 		return nil, err
 	}
 	releases := []release{}
 	for _, name := range names {
-		if !name.IsDir() || !validName.MatchString(name.Name()) {
+		if !name.IsDir() || !validName.MatchString(name.Name()) || !g.allows(name.Name()) {
 			continue
 		}
 		dir := filepath.Join(string(s), name.Name())
@@ -148,13 +160,9 @@ func (s store) list() ([]release, error) {
 			if !v.IsDir() || !validVersion.MatchString(v.Name()) {
 				continue
 			}
-			data, err := os.ReadFile(filepath.Join(dir, v.Name(), "release.json"))
+			r, err := s.metadata(name.Name(), v.Name())
 			if err != nil {
 				return nil, err
-			}
-			var r release
-			if json.Unmarshal(data, &r) != nil || r.validate() != nil || r.Name != name.Name() || r.Version != v.Name() {
-				return nil, fmt.Errorf("metadati non validi per %s@%s", name.Name(), v.Name())
 			}
 			releases = append(releases, r)
 		}

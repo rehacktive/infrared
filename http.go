@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,42 +20,83 @@ func loopback(host string) bool {
 	return host == "localhost" || net.ParseIP(host).IsLoopback()
 }
 
-func (s store) handler(token string) http.Handler {
+func (s store) routes(shared string, policy accessPolicy) (http.Handler, error) {
+	if policy.clients != "" && (policy.readers != "" || policy.publishers != "") {
+		return nil, errors.New("usa -clients da solo oppure il formato precedente con -readers e -publishers")
+	}
+	allowPush := policy.clients != "" || policy.publishers != ""
+	if allowPush && policy.maxBytes <= 0 {
+		return nil, errors.New("-max-push-bytes deve essere positivo")
+	}
+	if _, _, err := policy.permissions(shared); err != nil {
+		return nil, err
+	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /v1/releases", func(w http.ResponseWriter, req *http.Request) {
-		releases, err := s.list()
-		if err != nil {
+	if policy.adminHash != "" {
+		mux.Handle("/admin/", s.adminHandler(policy))
+	}
+	mux.HandleFunc("GET /v1/releases", policy.authorize(shared, s.catalog))
+	mux.HandleFunc("GET /v1/files/{name}/{version}", policy.authorize(shared, s.download))
+	if allowPush {
+		mux.HandleFunc("PUT /v1/files/{name}/{version}", policy.authorize(shared, func(w http.ResponseWriter, req *http.Request, name string, g clientGrant) {
+			if !g.allows(req.PathValue("name")) {
+				http.Error(w, "push non autorizzato", http.StatusForbidden)
+				return
+			}
+			s.receive(w, req, name, policy.maxBytes)
+		}))
+	}
+	return mux, nil
+}
+
+func (p accessPolicy) authorize(shared string, next func(http.ResponseWriter, *http.Request, string, clientGrant)) http.HandlerFunc {
+	return func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Cache-Control", "private, no-store")
+		readers, publishers, err := p.permissions(shared)
+		clients := readers
+		if req.Method == http.MethodPut {
+			clients = publishers
+		}
+		if err != nil && clients == nil {
 			log.Print(err)
-			http.Error(w, "catalogo non disponibile", 500)
+			http.Error(w, "permessi non disponibili", http.StatusServiceUnavailable)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(releases)
-	})
-	mux.HandleFunc("GET /v1/files/{name}/{version}", func(w http.ResponseWriter, req *http.Request) {
-		name, version := req.PathValue("name"), req.PathValue("version")
-		if !validName.MatchString(name) || !validVersion.MatchString(version) {
-			http.NotFound(w, req)
-			return
-		}
-		dir := s.path(name, version)
-		if _, err := os.Stat(filepath.Join(dir, "release.json")); err != nil {
-			http.NotFound(w, req)
-			return
-		}
-		w.Header().Set("Content-Type", "application/octet-stream")
-		http.ServeFile(w, req, filepath.Join(dir, "blob"))
-	})
-	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if token == "" || subtle.ConstantTimeCompare([]byte(req.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
+		name, g := clients.authenticate(req)
+		if name == "" {
 			http.Error(w, "accesso negato", http.StatusUnauthorized)
 			return
 		}
-		mux.ServeHTTP(w, req)
-	})
+		next(w, req, name, g)
+	}
 }
 
-func (s store) serve(ctx context.Context, addr, cert, key, token string, policy pushPolicy) error {
+func (s store) catalog(w http.ResponseWriter, req *http.Request, _ string, g clientGrant) {
+	releases, err := s.list(g)
+	if err != nil {
+		log.Print(err)
+		http.Error(w, "catalogo non disponibile", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(releases)
+}
+
+func (s store) download(w http.ResponseWriter, req *http.Request, _ string, g clientGrant) {
+	name, version := req.PathValue("name"), req.PathValue("version")
+	if !g.allows(name) || !validName.MatchString(name) || !validVersion.MatchString(version) {
+		http.NotFound(w, req)
+		return
+	}
+	if _, err := s.metadata(name, version); err != nil {
+		http.NotFound(w, req)
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	http.ServeFile(w, req, filepath.Join(s.path(name, version), "blob"))
+}
+
+func (s store) serve(ctx context.Context, addr, cert, key, token string, policy accessPolicy) error {
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
 		return err

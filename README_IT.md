@@ -3,6 +3,8 @@
 Un binario Go per distribuire file e immagini Docker a macchine Linux e macOS.
 Ogni client apre una connessione verso il server e sceglie localmente i componenti da seguire.
 Puoi pubblicare le release sul server oppure autorizzare singoli client a inviarle via HTTPS.
+La [console web facoltativa](#gestire-i-client-dalla-console-web) permette di gestire
+token e permessi dei client dallo stesso server.
 
 ## Prova locale
 
@@ -46,62 +48,117 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o infrared-linux-amd64 .
 ```
 
 Copia il binario sulla VPS come `/usr/local/bin/infrared`. Per ARM64 usa `GOARCH=arm64`.
-Genera un token di lettura con `openssl rand -hex 32`. Imposta lo stesso valore di
-`INFRARED_TOKEN` sul server e sui client che scaricano le release.
+
+### Un solo file di permessi per tutti i client
+
+Esegui `infrared client-token` una volta per ogni VPS o processo di CI. Salva la
+prima riga (`INFRARED_TOKEN=...`) nel file `/etc/infrared/client.env` della VPS con
+permessi 0600 o tra i segreti della CI. Per la CLI esporta la stessa variabile nella
+shell. Invia a chi gestisce il server soltanto la seconda riga (`token_sha256: ...`).
+
+Sul server copia [clients.example.yaml](clients.example.yaml) in
+`/etc/infrared/clients.yaml`. Sostituisci i segnaposto con gli hash e assegna a
+ogni client un nome e un token univoci.
+
+```yaml
+vps-api:
+  token_sha256: "<hash-from-vps-api>"
+  read: [api-linux-amd64, assets, infrared-linux-amd64]
+ci-api:
+  token_sha256: "<hash-from-ci-api>"
+  read: [assets, api-linux-amd64]
+  write: [api-linux-amd64, api-docker-amd64]
+ci-web:
+  token_sha256: "<hash-from-ci-web>"
+  write: [web-docker-amd64]
+```
+
+- `read` permette di vedere nel catalogo e scaricare tutte le versioni dei componenti elencati.
+- `write` permette di pubblicare nuove versioni dei componenti elencati. Le release esistenti sono immutabili.
+- Ometti una lista per negare quel permesso. Per concedere entrambe le operazioni, inserisci il componente in entrambe le liste.
+
+Usa i nomi esatti del catalogo, senza tag Docker, versioni o caratteri jolly.
+Nell'esempio `ci-api` può leggere e pubblicare la build API, soltanto scaricare
+`assets` e soltanto pubblicare l'immagine API. Il catalogo di `ci-web` è vuoto.
+Per consentire l'autoaggiornamento dell'agente, aggiungi il binario della piattaforma
+a `read` e imposta `self_update: true` nel file YAML dell'agente.
 
 Sul server, esegui `serve` e `publish` con lo stesso utente e la stessa directory dati.
 Il server legge le nuove pubblicazioni senza riavvio. Per l'accesso remoto usa un certificato
 valido per il nome DNS del server, con la relativa catena e chiave privata.
 
 ```sh
-infrared serve -data /srv/infrared -listen :8443 -cert /etc/infrared/fullchain.pem -key /etc/infrared/key.pem
+infrared serve -data /srv/infrared -listen :8443 -cert /etc/infrared/fullchain.pem -key /etc/infrared/key.pem -clients /etc/infrared/clients.yaml
 ```
 
 Con un reverse proxy HTTPS sulla stessa macchina puoi usare il listener predefinito
-`127.0.0.1:8080`. Imposta sulle VPS l'URL esterno e lo stesso token del server.
+`127.0.0.1:8080`. Su ogni VPS imposta l'URL esterno e verifica il catalogo con il suo token.
 
 ```sh
 export INFRARED_URL=https://infrared.example.org:8443
 infrared list
 ```
 
-Tutti i client con il token possono leggere l'intero catalogo. Limita la scrittura nella
-directory dati agli operatori che possono distribuire software alle VPS. Il client verifica
-dimensione e SHA-256 rispetto al catalogo ricevuto tramite HTTPS. Il server è la fonte
-di fiducia anche per l'autoaggiornamento.
+Il server rilegge `clients.yaml` a ogni richiesta. Per revocare un client rimuovi
+la sua voce, per cambiare token sostituisci l'hash. Usa `{}` per revocare tutti i
+client. Un token sconosciuto riceve `401`, un push vietato `403` e un download
+fuori elenco `404`. Se il file diventa illeggibile o non valido, il server blocca
+letture e pubblicazioni remote finché lo correggi.
+
+Limita la scrittura nella directory dati agli operatori autorizzati a distribuire
+software alle VPS. Il client verifica dimensione e SHA-256 rispetto al catalogo
+ricevuto tramite HTTPS. Il server è la fonte di fiducia anche per l'autoaggiornamento.
+
+### Gestire i client dalla console web
+
+La console è facoltativa, usa lo stesso indirizzo delle API ed è inclusa nel
+binario Go. Per provarla in locale usa un `clients.yaml` esistente oppure crea
+un nuovo file contenente solo `{}`. Genera un token amministrativo dedicato con
+`openssl rand -hex 32`, salvalo in un gestore di password e imposta il valore
+nella variabile d'ambiente `INFRARED_ADMIN_TOKEN` del server.
+
+```sh
+infrared serve -web -clients ./clients.yaml -data ./data
+```
+
+Apri [la console](http://127.0.0.1:8080/admin/) e incolla il token amministratore.
+Per l'accesso remoto aggiungi `-web` al comando HTTPS precedente e apri `/admin/`.
+Se usi un reverse proxy, limita questo percorso agli amministratori. Ricaricando
+la pagina dovrai accedere di nuovo. I token dei client non consentono di usare
+le API amministrative.
+
+- Con **Nuovo client** assegni lettura e scrittura in modo indipendente. Puoi
+  aggiungere un componente per nome anche prima della prima pubblicazione.
+- La creazione e **Rigenera token** mostrano il nuovo token una sola volta.
+  Impostalo come `INFRARED_TOKEN` sul client e riavvia l'agente. La rigenerazione
+  invalida subito il token precedente.
+- **Salva modifiche** applica i permessi dalla richiesta successiva. **Revoca**
+  elimina il client e invalida il token. Percorsi di installazione, aggiornamenti
+  automatici e riavvii restano nel `client.yaml` di ogni macchina.
+
+Il server deve poter scrivere nella directory di `clients.yaml`. Il salvataggio
+sostituisce il file in modo atomico con permessi `0600`, riformatta lo YAML e
+rimuove i commenti. Usa un solo processo server per modificare il file. Se
+un'altra scheda salva per prima, ricarica l'elenco dei client e verifica le
+modifiche prima di riprovare.
+
+### Migrazione da readers.yaml e publishers.yaml
+
+Copia le voci dei due file in `clients.yaml`, mantenendo gli hash. Rinomina
+`components` in `read` per le voci di `readers.yaml` e in `write` per quelle di
+`publishers.yaml`. Se una macchina usa due token, puoi conservare due voci con nomi
+diversi. Per passare a un solo token, riunisci le liste sotto l'hash scelto,
+imposta `INFRARED_TOKEN` sul client e rimuovi `INFRARED_PUSH_TOKEN`, che ha la
+precedenza per il push. Riavvia l'agente se ne hai cambiato l'ambiente.
+
+Avvia il server con `-clients` al posto di `-readers` e `-publishers`. Il server
+rifiuta l'uso simultaneo dei due formati. Con `-clients` ignora il token condiviso
+del server. I vecchi flag e la modalità condivisa della prova locale restano
+disponibili per le installazioni esistenti.
 
 ## Push da client autorizzati
 
-Il push remoto è disabilitato per impostazione predefinita. Il server usa
-`INFRARED_TOKEN` per il catalogo e i download. Ogni client che pubblica ha un token
-distinto e un elenco esplicito di componenti autorizzati. Anche i binari per
-l'autoaggiornamento di Infrared richiedono un'autorizzazione esplicita.
-
-Su ogni client che deve pubblicare, esegui `infrared push-token` una volta. Salva
-la prima riga (`INFRARED_PUSH_TOKEN=...`) nel file di ambiente privato del client
-o tra i segreti della CI. Invia la seconda riga (`token_sha256: ...`) a chi gestisce
-il server. Chi possiede il token può pubblicare i componenti autorizzati.
-
-Sul server crea `/etc/infrared/publishers.yaml` e sostituisci i segnaposto con gli
-hash corrispondenti. Ogni chiave principale identifica il client nei log. Inserisci
-i nomi esatti del catalogo, senza versioni o caratteri jolly.
-
-```yaml
-ci-api:
-  token_sha256: "<hash-from-ci-api>"
-  components: [api-linux-amd64, api-docker-amd64]
-ci-web:
-  token_sha256: "<hash-from-ci-web>"
-  components: [web-docker-amd64]
-```
-
-Avvia il server con il file dei permessi e il token di lettura già configurato.
-
-```sh
-infrared serve -data /srv/infrared -listen :8443 -cert /etc/infrared/fullchain.pem -key /etc/infrared/key.pem -publishers /etc/infrared/publishers.yaml
-```
-
-Sul client `ci-api` carica `INFRARED_PUSH_TOKEN` nell'ambiente e usa uno dei due comandi.
+Sul client `ci-api` carica `INFRARED_TOKEN` nell'ambiente e usa uno dei due comandi.
 
 ```sh
 export INFRARED_URL=https://infrared.example.org:8443
@@ -114,12 +171,6 @@ Il server verifica dimensione e SHA-256 prima di aggiungere la release al catalo
 Le versioni esistenti sono immutabili (`409 Conflict`). Il limite predefinito è
 10 GiB per invio. Puoi cambiarlo con `-max-push-bytes` su `serve`. Se usi un reverse
 proxy, abilita `PUT /v1/files/{name}/{version}` e adegua il limite di caricamento.
-
-Per revocare un client rimuovi la sua voce. Per cambiare token sostituisci l'hash.
-Usa `{}` per revocare tutti i client. Il server rilegge il file all'inizio di ogni
-push. Se il file diventa invalido, il server rifiuta i nuovi invii e continua a
-servire i download. Un token assente o errato restituisce `401`. Un token valido
-senza permesso sul componente richiesto restituisce `403`.
 
 ## Un agente per macchina
 

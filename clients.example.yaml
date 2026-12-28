@@ -1,0 +1,17 @@
+# Server: replace each placeholder with the hash from infrared client-token.
+vps-api:
+  token_sha256: "<hash-from-vps-api>"
+  read: [api-linux-amd64, assets, infrared-linux-amd64]
+
+vps-web:
+  token_sha256: "<hash-from-vps-web>"
+  read: [web-docker-amd64, worker-docker-amd64]
+
+ci-api:
+  token_sha256: "<hash-from-ci-api>"
+  read: [assets, api-linux-amd64]
+  write: [api-linux-amd64, api-docker-amd64]
+
+ci-web:
+  token_sha256: "<hash-from-ci-web>"
+  write: [web-docker-amd64, worker-docker-amd64]

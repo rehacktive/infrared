@@ -14,8 +14,11 @@ import (
 
 func pushClient() (*client, error) {
 	token := os.Getenv("INFRARED_PUSH_TOKEN")
+	if token == "" {
+		token = os.Getenv("INFRARED_TOKEN")
+	}
 	if !validDigest.MatchString(token) {
-		return nil, errors.New("imposta INFRARED_PUSH_TOKEN con la credenziale generata da infrared push-token")
+		return nil, errors.New("imposta INFRARED_TOKEN con la credenziale generata da infrared client-token o usa INFRARED_PUSH_TOKEN")
 	}
 	return clientForServer("", token)
 }
@@ -56,36 +59,6 @@ func (c *client) push(ctx context.Context, s store, r release) error {
 		return errors.New("la release confermata dal server differisce da quella inviata")
 	}
 	return nil
-}
-
-func (s store) routes(readToken string, policy pushPolicy) (http.Handler, error) {
-	if policy.path == "" {
-		return s.handler(readToken), nil
-	}
-	if policy.maxBytes <= 0 {
-		return nil, errors.New("-max-push-bytes deve essere positivo")
-	}
-	if _, err := policy.publishers(readToken); err != nil {
-		return nil, err
-	}
-	mux := http.NewServeMux()
-	mux.Handle("/", s.handler(readToken))
-	mux.HandleFunc("PUT /v1/files/{name}/{version}", func(w http.ResponseWriter, req *http.Request) {
-		// Read the current grants before accepting the body, including after a revocation.
-		clients, err := policy.publishers(readToken)
-		if err != nil {
-			log.Print(err)
-			http.Error(w, "push non disponibile", http.StatusServiceUnavailable)
-			return
-		}
-		name, status := authorizePush(req, clients)
-		if status != http.StatusOK {
-			http.Error(w, "push non autorizzato", status)
-			return
-		}
-		s.receive(w, req, name, policy.maxBytes)
-	})
-	return mux, nil
 }
 
 func (s store) receive(w http.ResponseWriter, req *http.Request, publisher string, limit int64) {

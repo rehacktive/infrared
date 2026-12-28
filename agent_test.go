@@ -108,7 +108,7 @@ esac
 		t.Fatal(err)
 	}
 	var lists atomic.Int32
-	handler := s.handler("secret")
+	handler := testHandler(t, s)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/releases" {
 			lists.Add(1)
@@ -145,7 +145,7 @@ func TestAgentIndependentIntervals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := s.handler("secret")
+	handler := testHandler(t, s)
 	var slow atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/v1/files/slow/") {

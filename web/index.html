@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Infrared · Gestione client</title>
+  <link rel="stylesheet" href="admin.css">
+  <script defer src="admin.js"></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="server" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.5M7 17h.5"/></symbol>
+    <symbol id="key" viewBox="0 0 24 24"><path d="M11 14a6 6 0 1 1 3 3l-2 2H9v3H3v-4z"/><path d="M17 7h.5"/></symbol>
+    <symbol id="cube" viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7zM3 7l9 5 9-5M12 12v10M7.5 4.5l9 5"/></symbol>
+    <symbol id="add" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="refresh" viewBox="0 0 24 24"><path d="M3 10a9 9 0 0 1 16-4l2 2m0-5v5h-5M21 14a9 9 0 0 1-16 4l-2-2m0 5v-5h5"/></symbol>
+    <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+    <symbol id="exit" viewBox="0 0 24 24"><path d="M10 4H4v16h6M10 12h11m-5-5 5 5-5 5"/></symbol>
+    <symbol id="trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3m-10 0 1 15h12l1-15M10 10v7m4-7v7"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+  </svg>
+  <header><div class="wrap bar">
+    <div class="brand">
+      <svg viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="18" fill="currentColor"/><path d="M7 22a11 11 0 0 1 22 0M12 22a6 6 0 0 1 12 0" fill="none" stroke="white" stroke-width="2.6" stroke-linecap="round"/><circle cx="18" cy="22" r="1.8" fill="white"/></svg>
+      Infrared
+    </div>
+    <span id="host"></span>
+    <button id="logout" hidden><svg><use href="#exit"/></svg>Esci</button>
+  </div></header>
+  <main id="login">
+    <div class="orbit" aria-hidden="true">
+      <span class="node"><svg><use href="#server"/></svg></span>
+      <span class="node"><svg><use href="#cube"/></svg></span>
+      <span class="node"><svg><use href="#server"/></svg></span>
+      <span class="node"><svg><use href="#cube"/></svg></span>
+    </div>
+    <form id="auth">
+      <div class="icon"><svg><use href="#key"/></svg></div>
+      <h1>Accesso amministratore</h1>
+      <p>Entra per gestire i client e i loro permessi.</p>
+      <label for="password">Token amministratore</label>
+      <input id="password" type="password" placeholder="Inserisci il token" autocomplete="off" required autofocus>
+      <p id="authError" class="error" role="alert"></p>
+      <button class="primary">Accedi <svg><use href="#arrow"/></svg></button>
+    </form>
+  </main>
+  <main id="dashboard" class="wrap" hidden>
+    <div class="bar heading">
+      <h1>Client <span id="count"></span></h1>
+      <button id="reload" aria-label="Ricarica client e catalogo" title="Ricarica client e catalogo"><svg><use href="#refresh"/></svg></button>
+      <button class="primary" id="create"><svg><use href="#add"/></svg>Nuovo client</button>
+    </div>
+    <p id="error" class="error" role="alert"></p>
+    <div class="panel">
+      <aside>
+        <div class="search"><svg><use href="#search"/></svg><input id="filter" type="search" placeholder="Cerca client…" aria-label="Cerca client"></div>
+        <div id="list"></div>
+      </aside>
+      <section id="empty" hidden>
+        <div class="icon"><svg><use href="#server"/></svg></div>
+        <h2>Nessun client configurato</h2>
+        <p>Crea il primo client per assegnargli i permessi.</p>
+      </section>
+      <section id="editor">
+        <div class="bar detail">
+          <div class="icon"><svg><use href="#server"/></svg></div>
+          <h2 id="title"></h2>
+          <button id="rotate"><svg><use href="#key"/></svg>Rigenera token</button>
+          <button id="revoke" class="danger"><svg><use href="#trash"/></svg>Revoca</button>
+        </div>
+        <div id="identity" hidden>
+          <label for="name">Nome client</label>
+          <input id="name" maxlength="128" placeholder="es. vps-milano" autocomplete="off">
+        </div>
+        <h3>Permessi per componente</h3>
+        <p>La lettura consente il download, la scrittura autorizza il push di nuove versioni.</p>
+        <table>
+          <thead><tr><th>Componente</th><th>Lettura</th><th>Scrittura</th></tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+        <form id="addComponent">
+          <input id="component" placeholder="Nome componente non pubblicato" aria-label="Nome componente non pubblicato" maxlength="128" required autocomplete="off">
+          <button><svg><use href="#add"/></svg>Aggiungi</button>
+        </form>
+        <footer class="bar">
+          <span id="status" role="status"></span>
+          <button id="cancel">Annulla</button>
+          <button id="save" class="primary">Salva modifiche</button>
+        </footer>
+      </section>
+    </div>
+  </main>
+  <dialog id="secret" aria-labelledby="tokenTitle">
+    <div class="icon"><svg><use href="#key"/></svg></div>
+    <h2 id="tokenTitle"></h2>
+    <p>Conserva il token adesso. Non potrai più visualizzarlo. Impostalo sul client come <code>INFRARED_TOKEN</code>.</p>
+    <textarea id="token" readonly rows="3" aria-label="Token client"></textarea>
+    <div class="bar"><button id="copy">Copia token</button><button id="done" class="primary">Chiudi</button></div>
+  </dialog>
+</body>
+</html>
