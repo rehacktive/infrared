@@ -20,6 +20,7 @@ func imageID(ctx context.Context, image string) (string, error) {
 	// A missing tag yields empty output. A daemon failure must stop the
 	// client before it downloads a potentially large archive.
 	cmd := exec.CommandContext(ctx, "docker", "image", "ls", "--quiet", "--no-trunc", image)
+	cmd.Env = toolEnvironment()
 	out, err := cmd.Output()
 	if err != nil {
 		if exit, ok := err.(*exec.ExitError); ok {
@@ -44,6 +45,7 @@ func (s store) publishImage(ctx context.Context, r release) (release, error) {
 	r.ImageID = id
 	return s.publish(r, func(w io.Writer) error {
 		cmd := exec.CommandContext(ctx, "docker", "image", "save", r.Image)
+		cmd.Env = toolEnvironment()
 		cmd.Stdout = w
 		cmd.Stderr = os.Stderr
 		if err := cmd.Run(); err != nil {
@@ -62,6 +64,7 @@ func (s store) publishImage(ctx context.Context, r release) (release, error) {
 
 func loadImage(ctx context.Context, r release, path string) error {
 	cmd := exec.CommandContext(ctx, "docker", "image", "load", "--input", path)
+	cmd.Env = toolEnvironment()
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {

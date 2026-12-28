@@ -4,9 +4,9 @@
 
 Infrared distributes files and Docker images to Linux and macOS machines. A single Go
 binary runs as either the server or the client. Each client connects to the server
-and uses its local configuration to decide which components to track. The server
-provides read-only access to the release catalog and downloads. Publishers write
-directly to the server's filesystem.
+and uses its local configuration to decide which components to track. You can
+publish releases locally on the server or grant specific clients permission to
+push releases over HTTPS.
 
 ## Try it locally
 
@@ -51,8 +51,8 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o infrared-linux-amd64 .
 
 Copy the binary to the VPS as `/usr/local/bin/infrared`. For ARM64, use `GOARCH=arm64`.
 
-Generate a random token once with `openssl rand -hex 32`. Set `INFRARED_TOKEN` to
-the same value in the environment of the server and each client.
+Generate a random read token once with `openssl rand -hex 32`. Set `INFRARED_TOKEN`
+to the same value on the server and on each client that downloads releases.
 
 On the server, run `serve` and `publish` under the same user account and point them
 at the same data directory. New releases become available immediately. For remote
@@ -75,6 +75,57 @@ Every client with the token can read the entire catalog. Restrict write access t
 the data directory to operators authorized to deploy software to the VPS clients.
 The client checks each download's size and SHA-256 digest against the catalog it
 receives over HTTPS. It also trusts the server to supply updates to Infrared itself.
+
+## Push releases from authorized clients
+
+Remote publishing is disabled by default. The server uses `INFRARED_TOKEN` for
+catalog access and downloads. Each publishing client gets a separate push token
+and an explicit list of catalog names it can publish, including any Infrared
+self-update binaries you choose to grant it.
+
+On each publishing client, run `infrared push-token` once. Save the first line
+(`INFRARED_PUSH_TOKEN=...`) in the client's private environment file or CI secret
+store. Send the second line (`token_sha256: ...`) to the server administrator.
+Anyone holding the secret can publish the listed components.
+
+On the server, create `/etc/infrared/publishers.yaml`. Replace each placeholder
+with the corresponding hash. Each top-level key identifies a publisher in the
+server logs. Use exact component names without versions or wildcards.
+
+```yaml
+ci-api:
+  token_sha256: "<hash-from-ci-api>"
+  components: [api-linux-amd64, api-docker-amd64]
+ci-web:
+  token_sha256: "<hash-from-ci-web>"
+  components: [web-docker-amd64]
+```
+
+Start the server with the permissions file and the existing read token.
+
+```sh
+infrared serve -data /srv/infrared -listen :8443 -cert /etc/infrared/fullchain.pem -key /etc/infrared/key.pem -publishers /etc/infrared/publishers.yaml
+```
+
+On `ci-api`, load `INFRARED_PUSH_TOKEN` into the environment and run either command.
+
+```sh
+export INFRARED_URL=https://infrared.example.org:8443
+infrared push -file ./dist/api api-linux-amd64@1.2.0
+infrared push -image api:1.2.0 api-docker-amd64@1.2.0
+```
+
+The client stages one copy of the file or Docker archive in its temporary directory.
+The server checks the size and SHA-256 digest before adding the release to the
+catalog. Existing versions are immutable (`409 Conflict`). Each upload defaults to
+a 10 GiB limit. Set `-max-push-bytes` on `serve` to change it. If you use a reverse
+proxy, allow `PUT /v1/files/{name}/{version}` and the required upload size.
+
+To revoke a client, remove its entry. To rotate a token, replace its hash. Use
+`{}` to revoke all clients. The server rereads the file at the start of each push.
+If the file becomes invalid, the server rejects new uploads and continues serving
+downloads. A missing or invalid token returns `401`, and a valid token without
+permission for the requested component returns `403`.
 
 ## Run one agent per machine
 

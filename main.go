@@ -20,14 +20,16 @@ import (
 const usage = `Infrared • distribuzione di build e immagini Docker
 
   infrared publish [-data DIR] (-file FILE | -image REPO:TAG) NOME@X.Y.Z
-  infrared serve [-data DIR] [-listen HOST:PORT] [-cert FILE -key FILE]
+  infrared push (-file FILE | -image REPO:TAG) NOME@X.Y.Z
+  infrared push-token
+  infrared serve [-data DIR] [-listen HOST:PORT] [-cert FILE -key FILE] [-publishers FILE] [-max-push-bytes N]
   infrared list
   infrared agent -config FILE [-once]
   infrared install -out FILE [-exec] [-systemd UNIT] [-interval 5m] NOME[@X.Y.Z]
   infrared load [-compose-file FILE -compose-service SERVIZIO] [-interval 5m] NOME[@X.Y.Z]
   infrared self-update [-interval 5m]
 
-Imposta INFRARED_TOKEN per server e client, INFRARED_URL per il client.
+Imposta INFRARED_URL per il client, INFRARED_TOKEN per la lettura e INFRARED_PUSH_TOKEN per il push.
 agent resta attivo salvo -once. Gli altri comandi senza -interval effettuano un solo controllo.`
 
 func main() {
@@ -48,8 +50,16 @@ func run(ctx context.Context, args []string) error {
 	command := args[0]
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	switch command {
-	case "publish":
-		data := flags.String("data", "./data", "directory delle release")
+	case "push-token":
+		if len(args) != 1 {
+			return errors.New("uso: infrared push-token")
+		}
+		return generatePushToken(os.Stdout)
+	case "publish", "push":
+		var data string
+		if command == "publish" {
+			flags.StringVar(&data, "data", "./data", "directory delle release")
+		}
 		file := flags.String("file", "", "file da pubblicare")
 		image := flags.String("image", "", "immagine Docker locale con tag")
 		if err := flags.Parse(args[1:]); err != nil {
@@ -57,9 +67,23 @@ func run(ctx context.Context, args []string) error {
 		}
 		name, version, _ := strings.Cut(flags.Arg(0), "@")
 		if flags.NArg() != 1 || (*file == "") == (*image == "") || !validName.MatchString(name) || !validVersion.MatchString(version) {
-			return errors.New("uso: infrared publish [-data DIR] (-file FILE | -image REPO:TAG) NOME@X.Y.Z")
+			return fmt.Errorf("uso: infrared %s (-file FILE | -image REPO:TAG) NOME@X.Y.Z", command)
 		}
-		s := store(*data)
+		var remote *client
+		if command == "push" {
+			var err error
+			remote, err = pushClient()
+			if err != nil {
+				return err
+			}
+			// Snapshot the content with the same metadata and digest as a local publication.
+			data, err = os.MkdirTemp("", "infrared-push-")
+			if err != nil {
+				return err
+			}
+			defer os.RemoveAll(data)
+		}
+		s := store(data)
 		r := release{Name: name, Version: version, Image: *image}
 		var err error
 		if *image != "" {
@@ -78,6 +102,11 @@ func run(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
+		if remote != nil {
+			if err := remote.push(ctx, s, r); err != nil {
+				return err
+			}
+		}
 		fmt.Printf("%s@%s pubblicata  %s\n", r.Name, r.Version, r.SHA256)
 		return nil
 	case "serve":
@@ -85,6 +114,9 @@ func run(ctx context.Context, args []string) error {
 		addr := flags.String("listen", "127.0.0.1:8080", "indirizzo di ascolto")
 		cert := flags.String("cert", "", "certificato TLS")
 		key := flags.String("key", "", "chiave TLS")
+		var policy pushPolicy
+		flags.StringVar(&policy.path, "publishers", "", "file YAML dei client autorizzati al push")
+		flags.Int64Var(&policy.maxBytes, "max-push-bytes", 10<<30, "dimensione massima di ogni push in byte")
 		if err := flags.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -95,7 +127,7 @@ func run(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		return store(*data).serve(ctx, *addr, *cert, *key, token)
+		return store(*data).serve(ctx, *addr, *cert, *key, token, policy)
 	case "agent":
 		path := flags.String("config", "", "file YAML dei componenti da gestire")
 		once := flags.Bool("once", false, "applica la configurazione una sola volta")
@@ -127,6 +159,18 @@ func readToken() (string, error) {
 		return "", errors.New("imposta INFRARED_TOKEN con un valore senza spazi")
 	}
 	return token, nil
+}
+
+// Docker, Compose and systemctl don't need the client's Infrared credentials.
+func toolEnvironment() []string {
+	env := os.Environ()
+	filtered := env[:0]
+	for _, item := range env {
+		if !strings.HasPrefix(item, "INFRARED_TOKEN=") && !strings.HasPrefix(item, "INFRARED_PUSH_TOKEN=") {
+			filtered = append(filtered, item)
+		}
+	}
+	return filtered
 }
 
 func runClient(ctx context.Context, command string, flags *flag.FlagSet, args []string) error {
@@ -210,6 +254,10 @@ func configuredClient(base string) (*client, error) {
 	if err != nil {
 		return nil, err
 	}
+	return clientForServer(base, token)
+}
+
+func clientForServer(base, token string) (*client, error) {
 	if base == "" {
 		base = os.Getenv("INFRARED_URL")
 	}

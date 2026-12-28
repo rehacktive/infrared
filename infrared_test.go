@@ -140,7 +140,7 @@ func TestStoreAndAuth(t *testing.T) {
 	if _, err := newClient("http://example.org", "x", time.Second); err == nil {
 		t.Fatal("remote plaintext URL")
 	}
-	if err := s.serve(t.Context(), ":8080", "", "", "secret"); err == nil {
+	if err := s.serve(t.Context(), ":8080", "", "", "secret", pushPolicy{}); err == nil {
 		t.Fatal("remote plaintext listener")
 	}
 }

@@ -16,9 +16,11 @@ import (
 )
 
 var (
-	validName    = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
-	validVersion = regexp.MustCompile(`^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$`)
-	validDigest  = regexp.MustCompile(`^[a-f0-9]{64}$`)
+	errPublished       = errors.New("già pubblicata")
+	errContentMismatch = errors.New("dimensione o SHA-256 diversi da quelli dichiarati")
+	validName          = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
+	validVersion       = regexp.MustCompile(`^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$`)
+	validDigest        = regexp.MustCompile(`^[a-f0-9]{64}$`)
 )
 
 type release struct {
@@ -76,7 +78,7 @@ func (s store) publish(r release, write func(io.Writer) error) (release, error) 
 		return r, err
 	}
 	if _, err := os.Stat(dest); err == nil {
-		return r, fmt.Errorf("%s@%s già pubblicata", r.Name, r.Version)
+		return r, fmt.Errorf("%s@%s %w", r.Name, r.Version, errPublished)
 	} else if !os.IsNotExist(err) {
 		return r, err
 	}
@@ -102,8 +104,12 @@ func (s store) publish(r release, write func(io.Writer) error) (release, error) 
 	if err != nil {
 		return r, err
 	}
+	digest := hex.EncodeToString(hash.Sum(nil))
+	if r.SHA256 != "" && (r.Size != info.Size() || r.SHA256 != digest) {
+		return r, errContentMismatch
+	}
 	r.Size = info.Size()
-	r.SHA256 = hex.EncodeToString(hash.Sum(nil))
+	r.SHA256 = digest
 	if err := r.validate(); err != nil {
 		return r, err
 	}
@@ -114,7 +120,13 @@ func (s store) publish(r release, write func(io.Writer) error) (release, error) 
 	if err := os.WriteFile(filepath.Join(stage, "release.json"), data, 0640); err != nil {
 		return r, err
 	}
-	return r, os.Rename(stage, dest)
+	if err := os.Rename(stage, dest); err != nil {
+		if _, statErr := os.Stat(dest); statErr == nil {
+			return r, fmt.Errorf("%s@%s %w", r.Name, r.Version, errPublished)
+		}
+		return r, err
+	}
+	return r, nil
 }
 
 func (s store) list() ([]release, error) {

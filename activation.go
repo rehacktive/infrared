@@ -81,6 +81,7 @@ func (t target) activate(ctx context.Context, r release, changed bool) error {
 	var cmd *exec.Cmd
 	if t.unit != "" {
 		cmd = exec.CommandContext(ctx, "systemctl", "--no-ask-password", "restart", "--", t.unit)
+		cmd.Env = toolEnvironment()
 	} else {
 		var err error
 		cmd, err = t.composeUp(ctx, r.Image)
@@ -100,12 +101,7 @@ func (t target) activate(ctx context.Context, r release, changed bool) error {
 func (a activation) composeUp(ctx context.Context, image string) (*exec.Cmd, error) {
 	compose := func(args ...string) *exec.Cmd {
 		cmd := exec.CommandContext(ctx, "docker", append([]string{"compose", "-f", a.composeFile}, args...)...)
-		for _, item := range os.Environ() {
-			if !strings.HasPrefix(item, "INFRARED_TOKEN=") {
-				cmd.Env = append(cmd.Env, item)
-			}
-		}
-		cmd.Env = append(cmd.Env, "INFRARED_IMAGE="+image, "COMPOSE_REMOVE_ORPHANS=false")
+		cmd.Env = append(toolEnvironment(), "INFRARED_IMAGE="+image, "COMPOSE_REMOVE_ORPHANS=false")
 		return cmd
 	}
 	config := compose("config", "--format", "json", "--no-env-resolution", a.service)

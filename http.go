@@ -56,7 +56,7 @@ func (s store) handler(token string) http.Handler {
 	})
 }
 
-func (s store) serve(ctx context.Context, addr, cert, key, token string) error {
+func (s store) serve(ctx context.Context, addr, cert, key, token string, policy pushPolicy) error {
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
 		return err
@@ -67,11 +67,15 @@ func (s store) serve(ctx context.Context, addr, cert, key, token string) error {
 	if cert == "" && !loopback(host) {
 		return errors.New("per ascoltare fuori da localhost servono -cert e -key")
 	}
+	handler, err := s.routes(token, policy)
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(string(s), 0750); err != nil {
 		return err
 	}
 	server := &http.Server{
-		Addr: addr, Handler: s.handler(token),
+		Addr: addr, Handler: handler,
 		ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second,
 	}
 	go func() {

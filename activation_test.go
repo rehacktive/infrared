@@ -19,7 +19,13 @@ func activationCLI(t *testing.T, tool, script string) store {
 	if err := os.WriteFile(os.Getenv("CALLS"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, tool), []byte("#!/bin/sh\nset -eu\n"+script), 0755); err != nil {
+	t.Setenv("INFRARED_PUSH_TOKEN", "private")
+	header := `#!/bin/sh
+set -eu
+[ -z "${INFRARED_TOKEN+x}" ]
+[ -z "${INFRARED_PUSH_TOKEN+x}" ]
+`
+	if err := os.WriteFile(filepath.Join(dir, tool), []byte(header+script), 0755); err != nil {
 		t.Fatal(err)
 	}
 	s := store(t.TempDir())
@@ -76,7 +82,6 @@ case "$1 $2" in
 "image ls") if [ -f "$STATE" ]; then echo "$ID"; fi ;;
 "image load") echo load >> "$CALLS"; echo loaded > "$STATE" ;;
 "compose -f")
-  [ -z "${INFRARED_TOKEN+x}" ]
   [ "$3" = "my stack.yaml" ]
   [ "$INFRARED_IMAGE" = "local/api:1.2.0" ]
   [ -f "$STATE" ]

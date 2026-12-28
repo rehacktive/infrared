@@ -41,20 +41,27 @@ type plan struct {
 	jobs   []job
 }
 
-func readConfig(path string) (plan, error) {
+func decodeYAML(path string, value any) error {
 	f, err := os.Open(path)
 	if err != nil {
-		return plan{}, err
+		return err
 	}
 	defer f.Close()
-	cfg := agentConfig{Interval: 5 * time.Minute}
 	dec := yaml.NewDecoder(f)
 	dec.KnownFields(true)
-	if err := dec.Decode(&cfg); err != nil {
-		return plan{}, fmt.Errorf("configurazione YAML: %w", err)
+	if err := dec.Decode(value); err != nil {
+		return fmt.Errorf("configurazione YAML: %w", err)
 	}
 	if err := dec.Decode(new(any)); err != io.EOF {
-		return plan{}, errors.New("specifica un solo documento YAML")
+		return errors.New("specifica un solo documento YAML")
+	}
+	return nil
+}
+
+func readConfig(path string) (plan, error) {
+	cfg := agentConfig{Interval: 5 * time.Minute}
+	if err := decodeYAML(path, &cfg); err != nil {
+		return plan{}, err
 	}
 	if cfg.Interval <= 0 {
 		return plan{}, errors.New("interval deve essere positivo, ad esempio 5m")
