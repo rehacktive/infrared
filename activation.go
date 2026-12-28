@@ -1,0 +1,127 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+type activation struct {
+	unit                 string
+	composeFile, service string
+	pending              string
+}
+
+var serviceUnit = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:@-]*\.service$`)
+
+func (t *target) configureActivation() error {
+	if t.unit == "" && t.composeFile == "" && t.service == "" {
+		return nil
+	}
+	var path string
+	if t.command == "install" {
+		if !strings.HasSuffix(t.unit, ".service") {
+			t.unit += ".service"
+		}
+		if !serviceUnit.MatchString(t.unit) {
+			return errors.New("specifica un solo servizio systemd, ad esempio api.service")
+		}
+		path = t.out
+	} else {
+		if t.composeFile == "" || t.composeFile == "-" || !validName.MatchString(t.service) {
+			return errors.New("specifica -compose-file FILE e -compose-service SERVIZIO")
+		}
+		path = t.composeFile
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return err
+	}
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(cache, "infrared")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	key := sha256.Sum256([]byte(strings.Join([]string{t.command, t.name, abs, t.unit, t.service}, "\x00")))
+	t.pending = filepath.Join(dir, fmt.Sprintf("%x.pending", key))
+	return nil
+}
+
+// Keep a failed activation retryable even across one-shot invocations.
+// Only the current release and the locally selected service may be retried.
+func (t target) activate(ctx context.Context, r release, changed bool) error {
+	if changed {
+		if err := os.WriteFile(t.pending, []byte(r.SHA256), 0600); err != nil {
+			return err
+		}
+	} else {
+		data, err := os.ReadFile(t.pending)
+		if os.IsNotExist(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if string(data) != r.SHA256 {
+			return os.Remove(t.pending)
+		}
+	}
+
+	var cmd *exec.Cmd
+	if t.unit != "" {
+		cmd = exec.CommandContext(ctx, "systemctl", "--no-ask-password", "restart", "--", t.unit)
+	} else {
+		var err error
+		cmd, err = t.composeUp(ctx, r.Image)
+		if err != nil {
+			return err
+		}
+	}
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("%s@%s installata, attivazione fallita (%s): %w", r.Name, r.Version, cmd, err)
+	}
+	log.Printf("%s@%s attivata (%s)", r.Name, r.Version, cmd)
+	return os.Remove(t.pending)
+}
+
+func (a activation) composeUp(ctx context.Context, image string) (*exec.Cmd, error) {
+	compose := func(args ...string) *exec.Cmd {
+		cmd := exec.CommandContext(ctx, "docker", append([]string{"compose", "-f", a.composeFile}, args...)...)
+		for _, item := range os.Environ() {
+			if !strings.HasPrefix(item, "INFRARED_TOKEN=") {
+				cmd.Env = append(cmd.Env, item)
+			}
+		}
+		cmd.Env = append(cmd.Env, "INFRARED_IMAGE="+image, "COMPOSE_REMOVE_ORPHANS=false")
+		return cmd
+	}
+	config := compose("config", "--format", "json", "--no-env-resolution", a.service)
+	config.Stderr = os.Stderr
+	out, err := config.Output()
+	if err != nil {
+		return nil, fmt.Errorf("configurazione Compose per %s: %w", a.service, err)
+	}
+	var project struct {
+		Services map[string]struct{ Image string }
+	}
+	if err := json.Unmarshal(out, &project); err != nil {
+		return nil, fmt.Errorf("configurazione Compose: %w", err)
+	}
+	if project.Services[a.service].Image != image {
+		return nil, fmt.Errorf("il servizio %s deve usare l'immagine %s, verifica INFRARED_IMAGE", a.service, image)
+	}
+	return compose("up", "-d", "--no-deps", "--force-recreate", "--no-build", "--pull", "never", a.service), nil
+}

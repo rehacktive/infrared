@@ -1,0 +1,23 @@
+server: https://infrared.example.org:8443
+interval: 5m
+self_update: false
+
+builds:
+  - name: api-linux-amd64
+    out: /opt/api/api
+    exec: true
+    interval: 1m
+    systemd: api.service
+
+  - name: assets
+    version: 1.2.0
+    out: /opt/api/assets.zip
+
+images:
+  - name: web-docker-amd64
+    compose:
+      file: /opt/stack/compose.yaml
+      service: web
+
+  - name: worker-docker-amd64
+    interval: 15m
