@@ -1,4 +1,4 @@
-server: https://infrared.example.org:8443
+# Legacy plan import only. Set INFRARED_URL on the agent.
 interval: 5m
 self_update: false
 

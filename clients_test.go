@@ -29,8 +29,8 @@ writer:
   token_sha256: "%s"
   write: [web]
 `, tokenHash(builder), tokenHash(viewer), tokenHash(writer))
-	path := writeYAML(t, yaml)
-	h, err := s.routes(shared, accessPolicy{clients: path, maxBytes: 1024})
+	p := importClients(t, yaml)
+	h, err := s.routes(p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,23 +104,17 @@ writer:
 	checkCatalog(viewer, "app")
 	t.Setenv("INFRARED_PUSH_TOKEN", "")
 
-	update := func(contents string) {
-		t.Helper()
-		if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	update(strings.Replace(yaml, "read: [app]", "read: [worker]\n  write: [app]", 1))
+	changeDB(t, p, adminChange{Action: "update", Name: "viewer", Read: []string{"worker"}, Write: []string{"app"}})
 	checkCatalog(viewer, "worker")
 	push("app@2.0.0", "")
-	update("bad: [")
-	push("app@3.0.0", "503")
-	if _, err := c.list(ctx); err == nil || !strings.Contains(err.Error(), "503") {
-		t.Fatal(err)
-	}
-	update("{}")
+	changeDB(t, p, adminChange{Action: "delete", Name: "viewer"})
 	push("app@3.0.0", "401")
 	if _, err := c.list(ctx); err == nil || !strings.Contains(err.Error(), "401") {
+		t.Fatal(err)
+	}
+	p.db.Close()
+	push("app@3.0.0", "503")
+	if _, err := c.list(ctx); err == nil || !strings.Contains(err.Error(), "503") {
 		t.Fatal(err)
 	}
 }
@@ -137,8 +131,8 @@ func TestUnifiedImagePermissions(t *testing.T) {
 		t.Fatal(err)
 	}
 	token := strings.Repeat("a", 64)
-	path := writeYAML(t, fmt.Sprintf("ci: {token_sha256: %q, read: [web], write: [web]}", tokenHash(token)))
-	h, err := s.routes("", accessPolicy{clients: path, maxBytes: 1024})
+	p := importClients(t, fmt.Sprintf("ci: {token_sha256: %q, read: [web], write: [web]}", tokenHash(token)))
+	h, err := s.routes(p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +153,7 @@ func TestUnifiedImagePermissions(t *testing.T) {
 }
 
 func TestUnifiedConfigErrors(t *testing.T) {
-	s := store(t.TempDir())
+	p := testPolicy(t, nil)
 	hash := tokenHash("example")
 	entry := fmt.Sprintf("{token_sha256: %q, read: [app]}", hash)
 	for _, data := range []string{
@@ -173,15 +167,9 @@ func TestUnifiedConfigErrors(t *testing.T) {
 		"ci: " + entry + "\n---\n{}",
 		grant("example"),
 	} {
-		if _, err := s.routes("shared", accessPolicy{clients: writeYAML(t, data), maxBytes: 1024}); err == nil {
+		var clients map[string]clientPermissions
+		if err := importYAML(strings.NewReader(data), &clients); err == nil && p.validateClients(clients) == nil {
 			t.Fatal("invalid configuration accepted", data)
-		}
-	}
-	clients := writeYAML(t, "ci: "+entry)
-	for _, flag := range []string{"-readers", "-publishers"} {
-		err := run(t.Context(), []string{"serve", "-clients", clients, flag, clients})
-		if err == nil || !strings.Contains(err.Error(), "-clients") {
-			t.Fatal(flag, err)
 		}
 	}
 }

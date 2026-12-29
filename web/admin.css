@@ -123,3 +123,159 @@ dialog .bar { justify-content: flex-end }
   #status { flex-basis: 100% }
   #editor { padding: 18px 12px 0 }
 }
+.tabs { display: flex; gap: 20px; border-bottom: 1px solid var(--line); margin-bottom: 20px }
+.tabs button { border: none; box-shadow: none; background: transparent; padding: 0 2px 10px; min-height: 32px; border-radius: 0; color: var(--muted) }
+.tabs button[aria-pressed=true] { color: var(--red); box-shadow: 0 2px var(--red) }
+#plan { padding-bottom: 24px }
+#plan .actions { flex-wrap: wrap; margin: 18px 0 }
+#importPlan { margin-left: auto }
+.fields { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,225px),1fr)); gap: 12px 16px; margin: 14px 0 }
+.fields label { margin: 0; font-size: 13px; min-width: 0 }
+.fields input:not([type=checkbox]), select { margin-top: 5px; font-size: 14px; font-weight: 400 }
+.fields input, select { scroll-margin-block: 115px }
+select { width: 100%; color: inherit; background: white; border: 1px solid #d9dce2; border-radius: 8px; padding: 10px; min-height: 42px }
+.fields .check { display: flex; align-items: center; gap: 10px; padding-top: 22px }
+fieldset { margin: 22px 0; border: 1px solid var(--line); background: #fafbfc; padding: 2px 16px 16px; border-radius: 12px; min-width: 0 }
+legend { padding: 0 6px; font-weight: 600 }
+fieldset button { font-size: 13px; min-height: 34px }
+fieldset[data-kind=builds] .imageOnly, fieldset[data-kind=images] .buildOnly { display: none }
+@media (max-width: 640px) {
+  #importPlan { margin-left: 0 }
+  .fields .check { padding-top: 6px }
+}
+
+/* Release library */
+#sections { display: flex; margin-right: auto; gap: 6px }
+header .brand:has(+ nav:not([hidden])) { margin-right: 28px }
+#sections button, #types button { color: var(--muted); box-shadow: none; border: 0; background: transparent }
+#sections button:hover { background: #f5f6f7 }
+#sections button[aria-current] { color: var(--red); background: var(--pink) }
+.inventory { margin-bottom: 48px; background: white; border: 1px solid var(--line); border-radius: 16px; overflow: hidden; box-shadow: 0 3px 6px #27303d05 }
+.tools { padding: 22px 24px 12px; justify-content: space-between }
+.tools .search { margin: 0; width: min(440px,55%) }
+#findFile { padding-left: 38px }
+#types { background: #f2f3f5; gap: 2px; padding: 4px; border-radius: 10px }
+#types button { min-height: 34px; font-size: 13px; padding: 0 16px }
+#types button[aria-pressed=true] { color: inherit; background: white; box-shadow: 0 1px 3px #14234026 }
+#totals { padding: 0 24px 18px; font-size: 13px; color: var(--muted) }
+#fileStatus { margin: 0 0 14px; color: #16794c; overflow-wrap: anywhere }
+#fileStatus:empty { display: none }
+#fileStatus.error { color: #bd1d27 }
+.noFiles { padding: 56px 20px; text-align: center; border-top: 1px solid var(--line) }
+.groupTitle { background: #f7f8fa; border-block: 1px solid var(--line); padding: 10px 24px; min-height: 54px }
+.groupTitle h3 { font-size: 15px; overflow-wrap: anywhere; margin-right: auto }
+.groupTitle svg { color: #5c6474 }
+.groupTitle button { color: #545d6f; font-size: 12px; min-height: 30px; padding: 0 10px }
+.releaseRow { display: grid; align-items: center; grid-template-columns: minmax(140px,1fr) minmax(150px,1.65fr) minmax(90px,0.65fr) minmax(120px,1fr) auto; gap: 16px; margin: 0 24px; padding: 14px 0 }
+.releaseRow + .releaseRow { border-top: 1px solid var(--line) }
+.releaseRow code, .fileSize { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums }
+.version { flex-wrap: wrap; gap: 6px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums }
+.version small, .buildTag, .imageTag { padding: 3px 8px; border-radius: 6px; font-size: 12px; font-weight: 550; width: fit-content; max-width: 100%; overflow-wrap: anywhere }
+.version small { color: #167349; background: #e4f6ed }
+.buildTag { color: #6650a2; background: #f2edff }
+.imageTag { color: #2060aa; background: #e8f3ff }
+.rowActions { gap: 7px; justify-content: flex-end }
+.rowActions button, #refreshFiles { padding: 0 10px }
+.rowActions button { min-height: 34px; font-size: 13px }
+.rowActions svg { width: 16px; height: 16px }
+#releaseDialog, #upload { width: min(94%,500px); max-height: 92dvh; padding: 26px }
+#releaseDialog dl { margin: 18px 0; padding: 14px 16px; background: #f6f7f9; border-radius: 10px }
+#releaseDialog dt { color: var(--muted); font-size: 12px }
+#releaseDialog dd { margin: 2px 0 12px; overflow-wrap: anywhere; font-weight: 550 }
+#releaseDialog dd:last-child { margin-bottom: 0 }
+#releaseDialog dd.digest { font: 13px/1.5 monospace; user-select: all }
+#releaseDialog .bar, #uploadForm .bar { margin-top: 24px; flex-wrap: wrap }
+#releaseDialog:has(#confirmDelete:not([hidden])) #impact { color: #a71922 }
+#uploadForm label { margin-top: 14px }
+#uploadForm input { margin-top: 5px; font-weight: 400 }
+#uploadForm input[type=file] { padding: 12px; background: #fafbfc; border-style: dashed }
+#installDialog { width: min(94%, 610px); max-height: 92dvh; padding: 26px; overflow-wrap: anywhere }
+#installDialog h2 { margin-top: 0 }
+#installDialog > .bar { margin-top: 22px; flex-wrap: wrap }
+#installPicker { margin: 18px 0 10px }
+#installPicker label { justify-content: flex-start; margin: 14px 0 0 }
+#installClients { margin: 12px 0; max-height: 37dvh; overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--line); border-radius: 10px }
+#installClients:empty { display: none }
+.installRow { display: flex; align-items: center; gap: 12px; padding: 12px; margin: 0 }
+.installRow + .installRow { border-top: 1px solid var(--line) }
+.installRow input { flex: none }
+.installRow:has(input:enabled) { cursor: pointer }
+.installRow:has(input:enabled):hover { background: #f8f9fb }
+.installRow:has(input:enabled:checked) { background: #fff5f4 }
+.installRow.unavailable { color: var(--muted); background: #f7f8fa }
+.installValue { margin-left: auto; text-align: right; font-size: 13px; font-weight: 500; flex-shrink: 0; max-width: 43% }
+.rollbackTag { display: block; color: #88500c; font-size: 12px; font-weight: 600 }
+#installSummary { color: inherit; font-weight: 600 }
+#installHint { font-size: 13px }
+@media (max-width: 960px) {
+  .releaseRow { grid-template-columns: 1fr 1.4fr 0.8fr auto }
+  .releaseRow code { display: none }
+}
+@media (max-width: 720px) {
+  header .bar:has(nav:not([hidden])) { height: auto; flex-wrap: wrap; padding: 14px 0 10px }
+  header .brand:has(+ nav:not([hidden])) { margin-right: auto }
+  #sections { order: 4; width: 100% }
+  #sections button { flex: 1 }
+  .tools { flex-direction: column; padding: 16px 14px 10px }
+  .tools .search, #types { width: 100% }
+  #types button { flex: 1; padding-inline: 8px }
+  #totals { padding: 0 14px 14px }
+  .groupTitle { padding: 10px 14px }
+  .releaseRow { grid-template-columns: 1fr auto; margin: 0 14px; gap: 10px }
+  .rowActions { flex-wrap: wrap }
+  #installDialog { padding: 18px }
+  .releaseRow .fileSize { grid-column: 1 }
+  .imageTag, .buildTag { justify-self: end; max-width: 45vw }
+  #library .heading { flex-wrap: wrap }
+  #library .heading h1 { font-size: 23px }
+}
+@media (max-width: 480px) {
+  .rowActions { grid-column: 1 / -1; justify-content: flex-start }
+}
+
+/* Client activity */
+#activity { padding-bottom: 28px }
+#activity h3 { margin-top: 24px }
+.lastContact { justify-content: space-between; border: 1px solid var(--line); padding: 14px 16px; border-radius: 12px; background: #fafbfc }
+#lastSeen, #activity p { font-size: 13px }
+#refreshActivity { padding: 0 11px }
+.presence { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 7px; color: var(--muted); font-weight: 550 }
+.presence::before { content: ""; display: inline-block; height: 7px; width: 7px; border-radius: 50%; background: #939ca9 }
+.presence.online { color: #157146 }
+.online::before { background: #23a16a }
+.offline::before { background: #d78a22 }
+#list small.presence { display: flex; margin-top: 5px }
+#list small.online { color: #157146 }
+.errorChip, .okChip { display: inline-block; border-radius: 6px; background: #ffe6e4; color: #b31b25; padding: 2px 6px; font-size: 12px; font-weight: 550 }
+.okChip { background: #e4f6ed; color: #167349 }
+.observations { margin-top: 16px; table-layout: fixed }
+.observations td, .observations th { text-align: left; width: 26%; padding-inline: 8px }
+.observations td:nth-child(2), .observations th:nth-child(2) { width: 22% }
+.observations td:last-child, .observations th:last-child { text-align: right }
+.updateNow { color: var(--red); border-color: #efcacc; min-height: 34px; padding: 0 11px; font-size: 13px }
+.updateNow:enabled:hover { background: var(--pink) }
+.updateNow:disabled { color: var(--muted); background: #f7f8fa; border-color: var(--line); opacity: 1 }
+#manualDialog { width: min(100%, 480px) }
+#manualDialog .bar { margin-top: 22px; flex-wrap: wrap }
+#manualDialog label { margin: 20px 0 0 }
+#manualDialog #manualTarget { color: inherit; margin-top: 8px }
+#manualDialog #manualTarget.rollback { color: #88500c; background: #fff5e3; border-radius: 8px; padding: 10px 12px }
+#manualDialog p { margin-top: 12px; overflow-wrap: anywhere }
+#manualDialog p:empty { display: none }
+#manualQueue { font-size: 13px }
+.reportSub, .errorEntry time { display: block; font-size: 12px; font-weight: 400; color: var(--muted); margin-top: 3px }
+.errorEntry { margin-top: 12px; padding: 12px 14px; border-radius: 8px; background: #fff5f4; font-size: 13px; overflow-wrap: anywhere }
+.errorEntry strong { color: #a7262a }
+.errorEntry .bar { flex-wrap: wrap; gap: 3px 12px; justify-content: space-between }
+.errorEntry p { color: #583639 }
+.noReports { border-radius: 8px; padding: 14px; background: #f7f8fa; margin-top: 12px }
+@media (max-width: 930px) {
+  .observations thead { display: none }
+  .observations tbody, .observations { display: block }
+  .observations tr { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 12px; padding: 14px 0; border-top: 1px solid var(--line) }
+  .observations tr td:nth-child(n) { width: auto; border: 0; padding: 0; font-size: 13px }
+  .observations td:last-child { grid-column: 2; grid-row: 1 }
+  .observations td:nth-child(2)::before { content: "Installata" }
+  .observations td:nth-child(3)::before { content: "Ultimo controllo" }
+  .observations td::before { display: block; font-size: 12px; color: var(--muted); font-weight: 400; margin-bottom: 4px }
+}

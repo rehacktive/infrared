@@ -29,8 +29,11 @@ func TestRemotePush(t *testing.T) {
 		t.Fatal("invalid push credentials")
 	}
 	s := store(t.TempDir())
-	policy := accessPolicy{publishers: writeYAML(t, grant(token)), maxBytes: 1024}
-	h, err := s.routes("reader", policy)
+	policy := testPolicy(t, map[string]clientPermissions{
+		"builder": {TokenHash: tokenHash(token), Write: []string{"app", "web"}},
+		"reader":  {TokenHash: tokenHash(testToken), Read: []string{"app"}},
+	})
+	h, err := s.routes(policy)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,13 +56,14 @@ func TestRemotePush(t *testing.T) {
 	if err := run(t.Context(), args); err == nil || !strings.Contains(err.Error(), "409") {
 		t.Fatalf("expected conflict: %v", err)
 	}
-	t.Setenv("INFRARED_TOKEN", "reader")
+	t.Setenv("INFRARED_TOKEN", testToken)
 	outputPath := filepath.Join(t.TempDir(), "app")
 	if err := run(t.Context(), []string{"install", "-out", outputPath, "app"}); err != nil {
 		t.Fatal(err)
 	}
 	checkFile(t, outputPath, "first")
 	t.Setenv("INFRARED_PUSH_TOKEN", "")
+	t.Setenv("INFRARED_TOKEN", "")
 	if err := run(t.Context(), args); err == nil || !strings.Contains(err.Error(), "INFRARED_PUSH_TOKEN") {
 		t.Fatal("missing push token")
 	}
@@ -69,9 +73,12 @@ func TestPushPermissions(t *testing.T) {
 	token := strings.Repeat("a", 64)
 	reader := strings.Repeat("b", 64)
 	s := store(t.TempDir())
-	path := writeYAML(t, grant(token))
-	policy := accessPolicy{publishers: path, maxBytes: 8}
-	h, err := s.routes(reader, policy)
+	policy := testPolicy(t, map[string]clientPermissions{
+		"builder": {TokenHash: tokenHash(token), Write: []string{"app", "web"}},
+		"reader":  {TokenHash: tokenHash(reader), Read: []string{"app"}},
+	})
+	policy.maxBytes = 8
+	h, err := s.routes(policy)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,13 +95,8 @@ func TestPushPermissions(t *testing.T) {
 			t.Fatalf("%s: got %d, want %d", name, rec.Code, want)
 		}
 	}
-	disabled, err := s.routes(reader, accessPolicy{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	put(disabled, reader, "app", "build", http.StatusMethodNotAllowed)
 	put(h, "", "app", "build", http.StatusUnauthorized)
-	put(h, reader, "app", "build", http.StatusUnauthorized)
+	put(h, reader, "app", "build", http.StatusForbidden)
 	put(h, strings.Repeat("c", 64), "app", "build", http.StatusUnauthorized)
 	put(h, token, "infrared-linux-amd64", "build", http.StatusForbidden)
 	put(h, token, "app", "wrong", http.StatusBadRequest)
@@ -103,25 +105,8 @@ func TestPushPermissions(t *testing.T) {
 		t.Fatal("unexpected publication", all, err)
 	}
 	put(h, token, "app", "build", http.StatusCreated)
-	if err := os.WriteFile(path, []byte("{}"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	changeDB(t, policy, adminChange{Action: "delete", Name: "builder"})
 	put(h, token, "web", "build", http.StatusUnauthorized)
-	for _, invalid := range []string{
-		grant(reader),
-		grant(token) + "other: {token_sha256: " + tokenHash(token) + ", components: [app]}",
-		grant(token) + "  unexpected: true",
-		grant(token) + "---\n{}",
-		"bad: {}",
-	} {
-		if err := os.WriteFile(path, []byte(invalid), 0600); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := s.routes(reader, policy); err == nil {
-			t.Fatal("invalid policy accepted at startup")
-		}
-		put(h, token, "web", "build", http.StatusServiceUnavailable)
-	}
 	for _, tc := range []struct {
 		secret string
 		want   int
@@ -139,7 +124,7 @@ func TestPushPermissions(t *testing.T) {
 func TestPushImageTLS(t *testing.T) {
 	token := strings.Repeat("e", 64)
 	dest := store(t.TempDir())
-	h, err := dest.routes("reader", accessPolicy{publishers: writeYAML(t, grant(token)), maxBytes: 4096})
+	h, err := dest.routes(testPolicy(t, map[string]clientPermissions{"builder": {TokenHash: tokenHash(token), Write: []string{"web"}}}))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,2 +1,8 @@
 /infrared
 /data/
+/clients.yaml
+/client.yaml
+*.db
+*.db-journal
+*.db-wal
+*.db-shm

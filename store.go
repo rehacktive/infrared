@@ -161,6 +161,12 @@ func (s store) list(g clientGrant) ([]release, error) {
 				continue
 			}
 			r, err := s.metadata(name.Name(), v.Name())
+			// A deletion may have retired this version since ReadDir.
+			if os.IsNotExist(err) {
+				if _, statErr := os.Lstat(s.path(name.Name(), v.Name())); os.IsNotExist(statErr) {
+					continue
+				}
+			}
 			if err != nil {
 				return nil, err
 			}

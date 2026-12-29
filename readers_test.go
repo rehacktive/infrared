@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -29,9 +28,12 @@ func TestReadPermissions(t *testing.T) {
 	webToken := strings.Repeat("b", 64)
 	pushToken := strings.Repeat("d", 64)
 	shared := strings.Repeat("e", 64)
-	path := writeYAML(t, readerEntry("api-vps", apiToken, "app")+readerEntry("web-vps", webToken, "web"))
-	policy := accessPolicy{readers: path, publishers: writeYAML(t, grant(pushToken)), maxBytes: 1024}
-	h, err := s.routes(shared, policy)
+	policy := testPolicy(t, map[string]clientPermissions{
+		"api-vps": {TokenHash: tokenHash(apiToken), Read: []string{"app"}},
+		"web-vps": {TokenHash: tokenHash(webToken), Read: []string{"web"}},
+		"ci":      {TokenHash: tokenHash(pushToken), Write: []string{"web"}},
+	})
+	h, err := s.routes(policy)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,49 +78,40 @@ func TestReadPermissions(t *testing.T) {
 	request("HEAD", web, apiToken, 404)
 	request("GET", app, webToken, 404)
 	request("GET", "/v1/files/%77eb/1.0.0", apiToken, 404)
-	request("PUT", app, apiToken, 401)
-	for _, token := range []string{"", shared, pushToken, tokenHash(apiToken)} {
+	request("PUT", app, apiToken, 403)
+	for _, token := range []string{"", shared, tokenHash(apiToken)} {
 		request("GET", "/v1/releases", token, 401)
 		request("GET", app, token, 401)
 	}
 
 	// Change access while the server is running, including after a catalog lookup.
-	update := func(data string) {
-		t.Helper()
-		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	update(readerEntry("api-vps", apiToken, "web"))
+	request("GET", app, pushToken, 404)
+	changeDB(t, policy, adminChange{Action: "update", Name: "api-vps", Read: []string{"web"}})
+	changeDB(t, policy, adminChange{Action: "delete", Name: "web-vps"})
 	request("GET", app, apiToken, 404)
 	request("GET", web, apiToken, 200)
 	request("GET", web, webToken, 401)
-	update("{}")
+	changeDB(t, policy, adminChange{Action: "delete", Name: "api-vps"})
 	request("GET", "/v1/releases", apiToken, 401)
-	update("invalid: [")
+	policy.db.Close()
 	request("GET", web, apiToken, 503)
 	request("GET", "/v1/releases", shared, 503)
-	update(readerEntry("api-vps", apiToken, "app"))
-	request("GET", app, apiToken, 200)
 }
 
 func TestReaderConfig(t *testing.T) {
-	s := store(t.TempDir())
-	token := strings.Repeat("a", 64)
+	token := randomToken()
 	for _, data := range []string{
 		readerEntry("a", token, "app") + readerEntry("b", token, "web"),
 		readerEntry("a", token, ""),
 		readerEntry("a", token, "../web"),
 		readerEntry("a", token, "app") + "  fullCatalog: true",
-		"a: {token_sha256: invalid, components: [app]}",
+		"a: {token_sha256: invalid, read: [app]}",
 		"null",
 	} {
-		if _, err := s.routes("shared", accessPolicy{readers: writeYAML(t, data)}); err == nil {
+		var clients map[string]clientPermissions
+		err := importYAML(strings.NewReader(strings.ReplaceAll(data, "components:", "read:")), &clients)
+		if err == nil && clients != nil && (accessPolicy{}).validateClients(clients) == nil {
 			t.Fatal("invalid readers accepted")
 		}
-	}
-	policy := accessPolicy{readers: writeYAML(t, readerEntry("a", token, "app")), publishers: writeYAML(t, grant(token)), maxBytes: 1024}
-	if _, err := s.routes("", policy); err == nil {
-		t.Fatal("same credential accepted for read and push")
 	}
 }

@@ -22,13 +22,14 @@ const usage = `Infrared • distribuzione di build e immagini Docker
   infrared publish [-data DIR] (-file FILE | -image REPO:TAG) NOME@X.Y.Z
   infrared push (-file FILE | -image REPO:TAG) NOME@X.Y.Z
   infrared client-token
-  infrared serve [-data DIR] [-listen HOST:PORT] [-cert FILE -key FILE] [-clients FILE [-web]] [-max-push-bytes N]
+  infrared serve [-data DIR] [-listen HOST:PORT] [-cert FILE -key FILE] [-db FILE] [-web | -admin-api] [-max-push-bytes N]
   infrared list
-  infrared agent -config FILE [-once]
+  infrared agent [-poll 30s] [-once]
   infrared install -out FILE [-exec] [-systemd UNIT] [-interval 5m] NOME[@X.Y.Z]
   infrared load [-compose-file FILE -compose-service SERVIZIO] [-interval 5m] NOME[@X.Y.Z]
   infrared self-update [-interval 5m]
 
+Con -web o -admin-api imposta INFRARED_ADMIN_TOKEN sul server. Il database predefinito è DATA/infrared.db.
 Imposta INFRARED_URL e INFRARED_TOKEN sul client. INFRARED_PUSH_TOKEN ha precedenza per il push.
 agent resta attivo salvo -once. Gli altri comandi senza -interval effettuano un solo controllo.`
 
@@ -118,10 +119,9 @@ func run(ctx context.Context, args []string) error {
 		cert := flags.String("cert", "", "certificato TLS")
 		key := flags.String("key", "", "chiave TLS")
 		var policy accessPolicy
-		web := flags.Bool("web", false, "abilita /admin/ con -clients e INFRARED_ADMIN_TOKEN")
-		flags.StringVar(&policy.clients, "clients", "", "file YAML con permessi read e write per client")
-		flags.StringVar(&policy.readers, "readers", "", "file di lettura nel formato precedente")
-		flags.StringVar(&policy.publishers, "publishers", "", "file di pubblicazione nel formato precedente")
+		flags.BoolVar(&policy.web, "web", false, "abilita console e API amministrative con INFRARED_ADMIN_TOKEN")
+		adminAPI := flags.Bool("admin-api", false, "abilita solo le API amministrative")
+		dbPath := flags.String("db", "", "database SQLite (default: DIR/infrared.db nella directory -data)")
 		flags.Int64Var(&policy.maxBytes, "max-push-bytes", 10<<30, "dimensione massima di ogni push in byte")
 		if err := flags.Parse(args[1:]); err != nil {
 			return err
@@ -129,40 +129,37 @@ func run(ctx context.Context, args []string) error {
 		if flags.NArg() != 0 {
 			return errors.New("argomenti inattesi per serve")
 		}
-		if *web {
+		if policy.web || *adminAPI {
 			admin := os.Getenv("INFRARED_ADMIN_TOKEN")
-			if policy.clients == "" || !validDigest.MatchString(admin) {
-				return errors.New("-web richiede -clients e INFRARED_ADMIN_TOKEN (64 cifre esadecimali minuscole)")
+			if !validDigest.MatchString(admin) {
+				return errors.New("imposta INFRARED_ADMIN_TOKEN (64 cifre esadecimali minuscole)")
 			}
 			policy.adminHash = tokenHash(admin)
 		}
-		var token string
-		if policy.clients == "" && policy.readers == "" {
-			var err error
-			token, err = readToken()
-			if err != nil {
-				return err
-			}
+		if *dbPath == "" {
+			*dbPath = filepath.Join(*data, "infrared.db")
 		}
-		return store(*data).serve(ctx, *addr, *cert, *key, token, policy)
+		db, err := openDatabase(*dbPath)
+		if err != nil {
+			return err
+		}
+		defer db.Close()
+		policy.db = db
+		return store(*data).serve(ctx, *addr, *cert, *key, policy)
 	case "agent":
-		path := flags.String("config", "", "file YAML dei componenti da gestire")
-		once := flags.Bool("once", false, "applica la configurazione una sola volta")
+		poll := flags.Duration("poll", 30*time.Second, "frequenza di lettura del piano via API")
+		once := flags.Bool("once", false, "applica il piano una sola volta")
 		if err := flags.Parse(args[1:]); err != nil {
 			return err
 		}
-		if *path == "" || flags.NArg() != 0 {
-			return errors.New("uso: infrared agent -config FILE [-once]")
+		if *poll <= 0 || flags.NArg() != 0 {
+			return errors.New("uso: infrared agent [-poll 30s] [-once]")
 		}
-		cfg, err := readConfig(*path)
-		if err != nil {
-			return fmt.Errorf("%s: %w", *path, err)
-		}
-		c, err := configuredClient(cfg.server)
+		c, err := configuredClient("")
 		if err != nil {
 			return err
 		}
-		return c.watch(ctx, cfg.jobs, *once)
+		return c.runAgent(ctx, *poll, *once)
 	case "list", "install", "load", "self-update":
 		return runClient(ctx, command, flags, args[1:])
 	default:
@@ -297,5 +294,5 @@ func selfTarget() (target, error) {
 }
 
 func (c *client) sync(ctx context.Context, t target, interval time.Duration) error {
-	return c.watch(ctx, []job{{target: t, interval: interval}}, interval == 0)
+	return c.watch(ctx, []job{{target: t, interval: interval}}, interval == 0, nil)
 }

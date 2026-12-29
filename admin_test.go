@@ -26,9 +26,8 @@ func adminRequest(h http.Handler, method, path, token, match, body string) *http
 
 func TestAdminOptIn(t *testing.T) {
 	s := store(t.TempDir())
-	path := writeYAML(t, "{}")
-	p := accessPolicy{clients: path, maxBytes: 1024}
-	h, err := s.routes("", p)
+	p := testPolicy(t, nil)
+	h, err := s.routes(p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,20 +37,17 @@ func TestAdminOptIn(t *testing.T) {
 		}
 	}
 	t.Setenv("INFRARED_ADMIN_TOKEN", "")
-	if err := run(t.Context(), []string{"serve", "-web", "-clients", path, "-listen", "invalid"}); err == nil || !strings.Contains(err.Error(), "INFRARED_ADMIN_TOKEN") {
+	if err := run(t.Context(), []string{"serve", "-web", "-listen", "invalid"}); err == nil || !strings.Contains(err.Error(), "INFRARED_ADMIN_TOKEN") {
 		t.Fatalf("missing admin token: %v", err)
 	}
 	token := randomToken()
 	t.Setenv("INFRARED_ADMIN_TOKEN", token)
-	if err := run(t.Context(), []string{"serve", "-web", "-listen", "invalid"}); err == nil || !strings.Contains(err.Error(), "-clients") {
-		t.Fatalf("missing clients file: %v", err)
-	}
 	if strings.Contains(strings.Join(toolEnvironment(), "\n"), token) {
 		t.Fatal("admin token exposed to external tools")
 	}
+	changeDB(t, p, adminChange{Action: "import", imported: map[string]clientPermissions{"vps": {TokenHash: tokenHash(token), Read: []string{"app"}}}})
 	p.adminHash = tokenHash(token)
-	p.clients = writeYAML(t, "vps: {read: [app], token_sha256: \""+p.adminHash+"\"}")
-	if _, err := s.routes("", p); err == nil {
+	if _, err := s.routes(p); err == nil {
 		t.Fatal("shared admin and client token accepted")
 	}
 }
@@ -60,8 +56,10 @@ func TestAdminClientLifecycle(t *testing.T) {
 	s := store(t.TempDir())
 	publishFile(t, s, "1.0.0", "build")
 	admin := randomToken()
-	p := accessPolicy{clients: writeYAML(t, "{}"), adminHash: tokenHash(admin), maxBytes: 1024}
-	h, err := s.routes("", p)
+	p := testPolicy(t, nil)
+	p.web = true
+	p.adminHash = tokenHash(admin)
+	h, err := s.routes(p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,11 +110,16 @@ func TestAdminClientLifecycle(t *testing.T) {
 	if !validDigest.MatchString(first) {
 		t.Fatal("missing generated token")
 	}
-	data, err := os.ReadFile(p.clients)
-	if err != nil || strings.Contains(string(data), first) || !strings.Contains(string(data), tokenHash(first)) {
+	var path, hash string
+	var id int
+	var table string
+	if err := p.db.QueryRow("PRAGMA database_list").Scan(&id, &table, &path); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.db.QueryRow("SELECT token_sha256 FROM clients WHERE name='vps'").Scan(&hash); err != nil || hash != tokenHash(first) {
 		t.Fatal("invalid saved credentials")
 	}
-	if info, err := os.Stat(p.clients); err != nil || info.Mode().Perm() != 0600 {
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0600 {
 		t.Fatal("permissions must be private")
 	}
 	check("GET", adminAPI, first, 401)
@@ -129,7 +132,7 @@ func TestAdminClientLifecycle(t *testing.T) {
 	for _, bad := range []string{create, `{"action":"update","name":"vps","read":["../bad"]}`, `{"action":"update","name":"vps"}`, `{"action":"delete","name":"vps","unknown":true}`, `{"action":"delete","name":"vps"} {}`} {
 		api(bad, 400)
 	}
-	checkFile(t, p.clients, string(data))
+	check("GET", "/v1/files/app/1.0.0", first, 200)
 	if api(`{"action":"update","name":"vps","write":["app"]}`, 200).Token != "" {
 		t.Fatal("update returned a token")
 	}
@@ -149,8 +152,10 @@ func TestAdminClientLifecycle(t *testing.T) {
 
 func TestAdminConcurrentChanges(t *testing.T) {
 	admin := randomToken()
-	p := accessPolicy{clients: writeYAML(t, "{}"), adminHash: tokenHash(admin), maxBytes: 1024}
-	h, err := store(t.TempDir()).routes("", p)
+	p := testPolicy(t, nil)
+	p.web = true
+	p.adminHash = tokenHash(admin)
+	h, err := store(t.TempDir()).routes(p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,21 +163,19 @@ func TestAdminConcurrentChanges(t *testing.T) {
 	if w := adminRequest(h, "POST", adminAPI, admin, "", create); w.Code != 412 {
 		t.Fatal("missing precondition accepted")
 	}
+	match := adminRequest(h, "GET", adminAPI, admin, "", "").Header().Get("ETag")
 	results := make(chan int, 2)
 	for range 2 {
 		go func() {
-			results <- adminRequest(h, "POST", adminAPI, admin, revision([]byte("{}")), create).Code
+			results <- adminRequest(h, "POST", adminAPI, admin, match, create).Code
 		}()
 	}
 	a, b := <-results, <-results
 	if !(a == 200 && b == 412 || b == 200 && a == 412) {
 		t.Fatalf("concurrent saves: %d, %d", a, b)
 	}
-	if err := os.WriteFile(p.clients, []byte("broken: ["), 0600); err != nil {
-		t.Fatal(err)
+	p.db.Close()
+	if w := adminRequest(h, "GET", adminAPI, admin, "", ""); w.Code != 503 {
+		t.Fatal("closed database not reported")
 	}
-	if w := adminRequest(h, "POST", adminAPI, admin, revision([]byte("broken: [")), create); w.Code != 503 {
-		t.Fatal("accepted invalid file")
-	}
-	checkFile(t, p.clients, "broken: [")
 }

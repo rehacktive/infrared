@@ -22,11 +22,10 @@ type activation struct {
 
 var serviceUnit = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:@-]*\.service$`)
 
-func (t *target) configureActivation() error {
+func (t *target) validateActivation() error {
 	if t.unit == "" && t.composeFile == "" && t.service == "" {
 		return nil
 	}
-	var path string
 	if t.command == "install" {
 		if !strings.HasSuffix(t.unit, ".service") {
 			t.unit += ".service"
@@ -34,11 +33,23 @@ func (t *target) configureActivation() error {
 		if !serviceUnit.MatchString(t.unit) {
 			return errors.New("specifica un solo servizio systemd, ad esempio api.service")
 		}
-		path = t.out
 	} else {
 		if t.composeFile == "" || t.composeFile == "-" || !validName.MatchString(t.service) {
 			return errors.New("specifica -compose-file FILE e -compose-service SERVIZIO")
 		}
+	}
+	return nil
+}
+
+func (t *target) configureActivation() error {
+	if err := t.validateActivation(); err != nil {
+		return err
+	}
+	if t.unit == "" && t.composeFile == "" {
+		return nil
+	}
+	path := t.out
+	if t.composeFile != "" {
 		path = t.composeFile
 	}
 	abs, err := filepath.Abs(path)
@@ -56,6 +67,16 @@ func (t *target) configureActivation() error {
 	key := sha256.Sum256([]byte(strings.Join([]string{t.command, t.name, abs, t.unit, t.service}, "\x00")))
 	t.pending = filepath.Join(dir, fmt.Sprintf("%x.pending", key))
 	return nil
+}
+
+// Docker can keep several tags locally. Loading may be a no-op on rollback
+// even though Compose is still using the newer tag.
+func (a activation) composeChanged(r release, manual bool) (bool, error) {
+	active, err := os.ReadFile(a.pending + ".active")
+	if os.IsNotExist(err) {
+		return manual, nil
+	}
+	return string(active) != r.Image+"\n"+r.ImageID, err
 }
 
 // Keep a failed activation retryable even across one-shot invocations.
@@ -95,6 +116,11 @@ func (t target) activate(ctx context.Context, r release, changed bool) error {
 		return fmt.Errorf("%s@%s installata, attivazione fallita (%s): %w", r.Name, r.Version, cmd, err)
 	}
 	log.Printf("%s@%s attivata (%s)", r.Name, r.Version, cmd)
+	if t.composeFile != "" {
+		if err := os.WriteFile(t.pending+".active", []byte(r.Image+"\n"+r.ImageID), 0600); err != nil {
+			return err
+		}
+	}
 	return os.Remove(t.pending)
 }
 

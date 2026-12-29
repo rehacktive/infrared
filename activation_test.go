@@ -31,7 +31,7 @@ set -eu
 	s := store(t.TempDir())
 	server := httptest.NewServer(testHandler(t, s))
 	t.Cleanup(server.Close)
-	t.Setenv("INFRARED_TOKEN", "secret")
+	t.Setenv("INFRARED_TOKEN", testToken)
 	t.Setenv("INFRARED_URL", server.URL)
 	return s
 }

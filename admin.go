@@ -1,29 +1,24 @@
 package main
 
 import (
-	"crypto/sha256"
+	"crypto/subtle"
 	"embed"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"log"
 	"net/http"
-	"os"
-	"path/filepath"
-	"sync"
-
-	"go.yaml.in/yaml/v3"
 )
 
-//go:embed web/index.html web/admin.css web/admin.js
+//go:embed web/index.html web/admin.css web/admin.js web/releases.js web/status.js web/install.js
 var adminAssets embed.FS
 
 type adminChange struct {
-	Action string   `json:"action"`
-	Name   string   `json:"name"`
-	Read   []string `json:"read"`
-	Write  []string `json:"write"`
+	Config   *agentConfig `json:"config"`
+	imported map[string]clientPermissions
+	Action   string   `json:"action"`
+	Name     string   `json:"name"`
+	Read     []string `json:"read"`
+	Write    []string `json:"write"`
 }
 
 type adminSnapshot struct {
@@ -35,57 +30,77 @@ type adminSnapshot struct {
 
 func (s store) adminHandler(p accessPolicy) http.Handler {
 	mux := http.NewServeMux()
-	for path, file := range map[string]string{"/admin/{$}": "index.html", "/admin/admin.css": "admin.css", "/admin/admin.js": "admin.js"} {
-		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
-			http.ServeFileFS(w, r, adminAssets, "web/"+file)
-		})
+	if p.web {
+		for path, file := range map[string]string{
+			"/admin/{$}": "index.html", "/admin/admin.css": "admin.css",
+			"/admin/admin.js": "admin.js", "/admin/releases.js": "releases.js",
+			"/admin/status.js":  "status.js",
+			"/admin/install.js": "install.js",
+		} {
+			mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
+				http.ServeFileFS(w, r, adminAssets, "web/"+file)
+			})
+		}
 	}
-	admin := grants{"admin": {TokenHash: p.adminHash}}
-	var writes sync.Mutex
-	api := func(w http.ResponseWriter, r *http.Request) {
-		if name, _ := admin.authenticate(r); name == "" {
+	apiMux := http.NewServeMux()
+	mux.HandleFunc("/admin/api/", func(w http.ResponseWriter, r *http.Request) {
+		if subtle.ConstantTimeCompare([]byte(bearerHash(r)), []byte(p.adminHash)) != 1 {
 			http.Error(w, "Token amministratore non valido.", http.StatusUnauthorized)
 			return
 		}
-		var change adminChange
+		apiMux.ServeHTTP(w, r)
+	})
+	s.releaseRoutes(apiMux, p)
+	apiMux.HandleFunc("GET /admin/api/status", p.clientStatus)
+	apiMux.HandleFunc("POST /admin/api/clients/{name}/updates/{component}", p.queueUpdate(s))
+	api := func(w http.ResponseWriter, r *http.Request) {
+		var change *adminChange
 		if r.Method == http.MethodPost {
-			dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
-			dec.DisallowUnknownFields()
-			if dec.Decode(&change) != nil || dec.Decode(new(any)) != io.EOF {
-				http.Error(w, "Richiesta non valida.", http.StatusBadRequest)
-				return
-			}
-			// Compare and replace under the same lock, after reading the request body.
-			writes.Lock()
-			defer writes.Unlock()
-		}
-		clients, data, err := p.loadClients()
-		if err != nil {
-			log.Print(err)
-			http.Error(w, "Verifica il file dei permessi sul server.", http.StatusServiceUnavailable)
-			return
-		}
-		state := adminSnapshot{Clients: clients, Revision: revision(data)}
-		if r.Method == http.MethodPost {
-			if r.Header.Get("If-Match") != state.Revision {
-				http.Error(w, "I permessi sono cambiati. Ricarica i client prima di salvare.", http.StatusPreconditionFailed)
-				return
-			}
-			state.Token, err = change.apply(clients)
-			if err == nil {
-				err = p.validateClients(clients)
+			change = &adminChange{}
+			body := http.MaxBytesReader(w, r.Body, 1<<20)
+			var err error
+			switch r.Pattern {
+			case "POST /admin/api/import":
+				change.Action = "import"
+				err = importYAML(body, &change.imported)
+			case "POST /admin/api/clients/{name}/import":
+				var legacy struct {
+					Server string      `yaml:"server"`
+					Config agentConfig `yaml:",inline"`
+				}
+				err = importYAML(body, &legacy)
+				change.Action = "plan"
+				change.Name = r.PathValue("name")
+				change.Config = &legacy.Config
+				if err == nil && len(legacy.Config.Builds) == 0 && len(legacy.Config.Images) == 0 && !legacy.Config.SelfUpdate {
+					err = errors.New("Il piano da importare è vuoto.")
+				}
+			default:
+				err = decodeJSON(body, change)
+				if change.Action == "import" {
+					err = errors.New("Usa /admin/api/import per importare i client.")
+				}
 			}
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
-			data, err = saveClients(p.clients, clients)
-			if err != nil {
+		}
+		state, err := p.snapshot(r.Context(), r.Header.Get("If-Match"), change)
+		if err != nil {
+			var bad invalidChange
+			switch {
+			case errors.Is(err, errStale):
+				http.Error(w, err.Error(), http.StatusPreconditionFailed)
+			case errors.As(err, &bad):
+				http.Error(w, err.Error(), http.StatusBadRequest)
+			default:
 				log.Print(err)
-				http.Error(w, "Salvataggio non riuscito. Controlla i permessi della directory.", http.StatusInternalServerError)
-				return
+				http.Error(w, "Database non disponibile.", http.StatusServiceUnavailable)
 			}
-			state.Revision = revision(data)
+			return
+		}
+		if change != nil {
 			log.Printf("admin: %s %s", change.Action, change.Name)
 		} else {
 			releases, err := s.list(clientGrant{fullCatalog: true})
@@ -105,11 +120,14 @@ func (s store) adminHandler(p accessPolicy) http.Handler {
 				}
 			}
 		}
+		w.Header().Set("ETag", state.Revision)
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(state)
 	}
-	mux.HandleFunc("GET /admin/api/clients", api)
-	mux.HandleFunc("POST /admin/api/clients", api)
+	apiMux.HandleFunc("GET /admin/api/clients", api)
+	apiMux.HandleFunc("POST /admin/api/clients", api)
+	apiMux.HandleFunc("POST /admin/api/import", api)
+	apiMux.HandleFunc("POST /admin/api/clients/{name}/import", api)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -118,11 +136,16 @@ func (s store) adminHandler(p accessPolicy) http.Handler {
 	})
 }
 
-func revision(data []byte) string {
-	return fmt.Sprintf(`"%x"`, sha256.Sum256(data))
-}
-
 func (c adminChange) apply(clients map[string]clientPermissions) (string, error) {
+	if c.Action == "import" {
+		if len(clients) != 0 || len(c.imported) == 0 {
+			return "", errors.New("Importa un elenco non vuoto in un database senza client.")
+		}
+		for name, client := range c.imported {
+			clients[name] = client
+		}
+		return "", nil
+	}
 	current, exists := clients[c.Name]
 	if !exists && c.Action != "create" {
 		return "", errors.New("Client inesistente.")
@@ -138,6 +161,14 @@ func (c adminChange) apply(clients map[string]clientPermissions) (string, error)
 			current.TokenHash = tokenHash(token)
 		}
 		current.Read, current.Write = c.Read, c.Write
+		if c.Config != nil {
+			current.Config = *c.Config
+		}
+	case "plan":
+		if c.Config == nil {
+			return "", errors.New("Piano mancante.")
+		}
+		current.Config = *c.Config
 	case "rotate":
 		token = randomToken()
 		current.TokenHash = tokenHash(token)
@@ -149,32 +180,4 @@ func (c adminChange) apply(clients map[string]clientPermissions) (string, error)
 	}
 	clients[c.Name] = current
 	return token, nil
-}
-
-func saveClients(path string, clients map[string]clientPermissions) ([]byte, error) {
-	data, err := yaml.Marshal(clients)
-	if err != nil {
-		return nil, err
-	}
-	// Follow a configured symlink without replacing the link itself.
-	target, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return nil, err
-	}
-	f, err := os.CreateTemp(filepath.Dir(target), ".infrared-clients-*")
-	if err != nil {
-		return nil, err
-	}
-	defer os.Remove(f.Name())
-	if _, err = f.Write(data); err == nil {
-		err = f.Sync()
-	}
-	closeErr := f.Close()
-	if err != nil {
-		return nil, err
-	}
-	if closeErr != nil {
-		return nil, closeErr
-	}
-	return data, os.Rename(f.Name(), target)
 }

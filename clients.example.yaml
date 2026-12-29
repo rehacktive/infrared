@@ -1,4 +1,4 @@
-# Server: replace each placeholder with the hash from infrared client-token.
+# Import only. Replace each placeholder with the hash from infrared client-token.
 vps-api:
   token_sha256: "<hash-from-vps-api>"
   read: [api-linux-amd64, assets, infrared-linux-amd64]

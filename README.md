@@ -2,161 +2,243 @@
 
 [Italiano](README_IT.md)
 
-Infrared distributes files and Docker images to Linux and macOS machines. A single Go
-binary runs as either the server or the client. Each client connects to the server
-and uses its local configuration to decide which components to track. You can
-publish releases locally on the server or grant specific clients permission to
-push releases over HTTPS. The optional [web console](#manage-clients-from-the-web-console)
-lets you manage client tokens and permissions from the same server.
+Infrared distributes builds and Docker images to Linux and macOS machines with one
+Go binary. The web console and agents use the server API. SQLite stores clients,
+token hashes, permissions and deployment plans. Release files stay in the directory
+selected with `-data`.
 
 ## Try it locally
 
-You'll need Go 1.24 or later. To work with Docker images, you'll also need the Docker
-CLI and access to a Docker daemon. Open three terminals in the project root.
-
-In the first terminal, build Infrared, publish a file, and start the server.
+Use Go 1.24 or later. Docker images also require the Docker CLI and daemon.
+In one terminal, build Infrared and start the server. Keep the printed test admin
+token private.
 
 ```sh
 go build -o infrared .
-export INFRARED_TOKEN=local-test-only
-echo 'first build' > /tmp/infrared-demo.txt
+export INFRARED_ADMIN_TOKEN="$(openssl rand -hex 32)"
+printf '%s\n' "$INFRARED_ADMIN_TOKEN"
+echo 'demo' > /tmp/infrared-demo.txt
 ./infrared publish -file /tmp/infrared-demo.txt demo@1.0.0
-./infrared serve
+./infrared serve -web
 ```
 
-In the second terminal, start a client that checks the catalog every five seconds.
+Open [the console](http://127.0.0.1:8080/admin/) and sign in with the admin token.
+
+1. Click **Nuovo client**, choose a name and allow read access to `demo`.
+2. Under **Piano agente**, click **Build**, select `demo` and set the destination to `/tmp/infrared-installed.txt`.
+3. Click **Crea client**. Copy the client token while it is visible.
+4. In a second terminal replace `<client-token>` with the client token.
 
 ```sh
-export INFRARED_TOKEN=local-test-only
-./infrared list
-./infrared install -out ./demo.txt -interval 5s demo
+export INFRARED_URL=http://127.0.0.1:8080
+export INFRARED_TOKEN='<client-token>'
+./infrared agent -once
+cat /tmp/infrared-installed.txt
+./infrared agent
 ```
 
-In the third terminal, publish a second version.
+`-once` applies the plan once and exits with an error if any operation fails.
+Without that flag a single process manages all components. Press Ctrl+C to stop it.
 
-```sh
-echo 'second build' > /tmp/infrared-demo.txt
-./infrared publish -file /tmp/infrared-demo.txt demo@1.1.0
-```
+## Server and remote access
 
-After the next check, `demo.txt` should contain `second build`. Stop the client with
-Ctrl+C. To roll back to the first version, run `./infrared install -out ./demo.txt demo@1.0.0`.
+The first startup creates `./data/infrared.db` with mode 0600. Set `-db FILE` to
+choose a different location. Keep both the database and releases on persistent storage
+with access limited to the server user. Back up both while the server is stopped.
 
-## Set up the server and VPS clients
+Set a stable, dedicated `INFRARED_ADMIN_TOKEN` of 64 lowercase hex characters on the
+server. Keep it in a secret manager. `-web` enables the console and admin API.
+`-admin-api` enables just the admin API. With both flags omitted, clients can
+still use the permissions saved in SQLite.
 
-Build for the target platform. For an x86-64 Linux VPS, run the following command.
+Binding outside localhost requires HTTPS and a valid certificate. Alternatively,
+place an HTTPS reverse proxy in front of `127.0.0.1:8080`. Restrict access to
+`/admin/`. Administrators control the files installed and services restarted
+on each VPS. Grant agents only the privileges they need.
 
 ```sh
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o infrared-linux-amd64 .
+infrared serve -web -data /srv/infrared -listen :8443 -cert /etc/infrared/fullchain.pem -key /etc/infrared/key.pem
 ```
 
-Copy the binary to the VPS as `/usr/local/bin/infrared`. For ARM64, use `GOARCH=arm64`.
+## Permissions and deployment plans
 
-### One permissions file for all clients
+- **Permessi** grants independent read and write access by component name, even
+  before the first release. Each client needs at least one grant. Write allows new
+  releases. Read grants catalog and download access. A CI client can have write
+  access only and an empty plan.
+- **Piano agente** selects the builds and images to track from readable components.
+  Use absolute paths on the VPS. Leave the version blank for the latest release,
+  or choose a suggested release or type `X.Y.Z` to pin it. Each component can override the default
+  five-minute interval and request a restart.
+- **Salva modifiche** saves the changes in one transaction. Permissions take effect on
+  the next request. **Revoca** removes a client. **Rigenera token** invalidates
+  the previous token. Update the environment on the VPS and restart its agent.
+- Set `INFRARED_URL=https://infrared.example.org:8443` and `INFRARED_TOKEN`
+  on each VPS and run `infrared agent`. The agent fetches its plan on startup and
+  every 30 seconds. Set `-poll 15s` to change this. An unchanged plan keeps existing
+  schedules. Version-only edits preserve running jobs and other components'
+  schedules. Other plan changes restart the jobs. An empty
+  or unavailable plan pauses updates while polling continues. Installed files remain
+  on the VPS.
 
-Run `infrared client-token` once for each VPS or CI job. Save the first line
-(`INFRARED_TOKEN=...`) in the VPS's `/etc/infrared/client.env` with file permissions
-set to 0600 or in your CI secret store. For CLI use, export the same variable in
-your shell. Send only the second line (`token_sha256: ...`) to the server administrator.
+## Client status
 
-On the server, copy [clients.example.yaml](clients.example.yaml) to
-`/etc/infrared/clients.yaml`. Replace the placeholders with the generated hashes
-and give each client a unique name and token.
+Select a client and open **Stato**. The console refreshes every 15 seconds
+without changing unsaved edits. Last contact is the server time of the latest
+authenticated request, including one-off commands and CI. A client is **Online**
+for three polling intervals after contact, with a minimum of 90 seconds, then
+**Offline**. **Mai connesso** means no requests have been recorded for that client.
 
-```yaml
-vps-api:
-  token_sha256: "<hash-from-vps-api>"
-  read: [api-linux-amd64, assets, infrared-linux-amd64]
-ci-api:
-  token_sha256: "<hash-from-ci-api>"
-  read: [assets, api-linux-amd64]
-  write: [api-linux-amd64, api-docker-amd64]
-ci-web:
-  token_sha256: "<hash-from-ci-web>"
-  write: [web-docker-amd64]
+**Installata** shows the last version confirmed by checking the local file or
+Docker image. Failed downloads preserve the previous version. A failed systemd
+restart or Compose recreation shows the installed version alongside the activation
+error. The history retains the last 20 failures per client, even after recovery.
+
+Upgrade and restart both the server and agents. SQLite adds the tables on startup.
+Older clients update last contact but cannot report versions or errors. If a
+report cannot reach the server, check the local logs. Revoking a client also
+removes its history.
+
+### Update or roll back a single build or image
+
+In **Client → Stato**, click **Aggiorna ora** on the component row.
+**Versione da installare** lists compatible releases on the server and
+defaults to the current plan.
+
+- To roll back from `2.0.0` to `1.0.0`, select `1.0.0`, verify the client
+  and versions, then click **Conferma rollback**.
+- Selecting a numbered version pins that component on that client, even if you
+  select the latest release. Scheduled checks continue to verify that version.
+- To resume automatic upgrades, select **Segui l’ultima versione** and click
+  **Salva e aggiorna**.
+
+The server saves the plan and the request in one transaction. The selection
+persists even if the immediate request expires or installation fails. The agent
+follows the component's systemd or Docker Compose rules. Rolling back a build
+or image leaves application data unchanged.
+
+The row shows progress and the result. Duplicate requests are combined.
+If the agent is offline, the request stays queued for 10 minutes. Run
+`infrared agent` continuously without `-once` to receive requests. The agent
+opens an outbound HTTP request and renews it every 25 seconds. The VPS needs
+no inbound ports. If you use a reverse proxy, set its read timeout above 25 seconds.
+
+## Files and versions
+
+After signing in, open **File e versioni** next to **Client**. The catalog groups
+versions by component, marks the latest and sums the sizes of matching files.
+Search by name, version, Docker tag or SHA-256. Open **Dettagli** to copy the digest
+and see which plans request that version. This reflects releases on the server.
+Installed versions on each VPS may differ.
+
+Use **Carica build** or **Nuova versione** to publish a file. Use
+`infrared push -image` for Docker images. You can download any build or Docker
+archive. The trash button permanently removes only the confirmed version and
+leaves plans unchanged. Check pinned plans before deleting. Removing the latest
+release may roll agents back to the previous version. To keep a copy, download it
+before deleting it.
+
+### Install a release on multiple clients
+
+1. In **File e versioni**, click **Installa** on the desired release row.
+2. Select one or more clients. You can filter by name and select all visible
+   clients. Each client needs read access and a matching build or image in
+   **Piano agente**. Its own destination and restart settings are preserved.
+3. Click **Rivedi selezione**, check the rollbacks and confirm with **Installa su N client**.
+
+The server pins the version and queues all requests in one transaction.
+If any target is invalid, all plans remain unchanged. Connected agents work in
+parallel and each installation succeeds or fails independently. Offline agents
+apply the saved plan when they reconnect. Track results in the dialog or in
+**Client → Stato**. Select **Segui l’ultima versione** on an individual client
+to resume automatic upgrades.
+
+## API
+
+Send `Authorization: Bearer <token>` with each request. For client and plan changes
+or manual update requests, send
+`If-Match` with the latest quoted `ETag` from `GET /admin/api/clients`.
+To delete a release, send its quoted SHA-256 in `If-Match` instead.
+If the server returns `412`, reload the state before retrying. Configuration
+requests have a 1 MiB body limit. Build uploads use `-max-push-bytes`.
+
+| Method and path | Token | Operation |
+|---|---|---|
+| `GET /admin/api/clients` | Admin | Clients, permissions, plans, catalog and revision |
+| `GET /admin/api/status` | Admin | Client activity, versions, errors and manual updates with Unix timestamps in milliseconds |
+| `POST /admin/api/clients/{name}/updates/{component}` | Admin | Update one component with an optional version, returns `202` and the current `ETag` |
+| `POST /v1/updates/next` | Client | Wait up to 25 seconds for a request for the current plan (`X-Infrared-Plan`) |
+| `POST /v1/status` | Client | Report a check or update result for the authenticated client |
+| `POST /admin/api/clients` | Admin | JSON action on one client |
+| `POST /admin/api/import` | Admin | Import legacy permissions into an empty database |
+| `POST /admin/api/clients/{name}/import` | Admin | Import one VPS plan |
+| `GET /admin/api/releases` | Admin | List every release and associated plans |
+| `GET /admin/api/releases/{name}/{version}` | Admin | Download a version |
+| `POST /admin/api/releases/{name}/{version}/install` | Admin | Pin the release and request installation on the selected clients |
+| `PUT /admin/api/releases/{name}/{version}` | Admin | Upload a build as the request body |
+| `DELETE /admin/api/releases/{name}/{version}` | Admin | Delete a version |
+| `GET /v1/config` | Client | Only the plan associated with this token |
+| `GET /v1/releases` | Client | Filtered catalog |
+| `GET /v1/files/{name}/{version}` | Client | Download |
+| `PUT /v1/files/{name}/{version}` | Client | Push |
+
+For a group installation, send `{"clients":["vps-01","vps-02"],"sha256":"<sha256>"}`
+to the release's `/install` endpoint with the catalog digest and the clients'
+`If-Match` header. The `202` response includes the updated `ETag` and a request
+keyed by each client name. Match the IDs in `GET /admin/api/status` to track results.
+
+For a single-client manual update, send `{"version":"1.0.0"}` to pin a release,
+`{"version":""}` to follow the latest, or an empty body to keep the current plan.
+Use the response `ETag` for the next edit. An incompatible release or a pending
+request for a different version returns `409`.
+
+Example JSON request to create a client and its deployment plan.
+
+```json
+{
+  "action": "create",
+  "name": "vps-api",
+  "read": ["api-linux-amd64", "web-docker-amd64"],
+  "write": [],
+  "config": {
+    "interval": "5m",
+    "self_update": false,
+    "builds": [
+      {"name": "api-linux-amd64", "out": "/opt/api/api", "exec": true,
+       "interval": "1m", "systemd": "api.service"}
+    ],
+    "images": [
+      {"name": "web-docker-amd64", "version": "1.2.0",
+       "compose": {"file": "/opt/stack/compose.yaml", "service": "web"}}
+    ]
+  }
+}
 ```
 
-- `read` lets the client list and download all versions of the listed components.
-- `write` lets the client publish new versions of the listed components. Existing releases are immutable.
-- Omit a list to deny that operation. Include a component in both lists to grant both permissions.
+Use `action: update` with `name`, `read` and `write` to replace permissions.
+Omit `config` to keep the current plan. Use `action: plan` with `name` and
+`config` to replace only the plan. Use `config: {}` to clear it. The actions
+`rotate` and `delete` require a name. Only `create` and `rotate` return a
+`token`. Unknown tokens receive `401`, forbidden pushes `403` and unauthorized
+downloads `404`.
 
-Use exact catalog names without Docker tags, versions, or wildcards. In this example,
-`ci-api` can read and publish the API build, only download `assets`, and only publish
-the API image. The catalog for `ci-web` is empty. To enable agent self-updates,
-add the platform binary to `read` and set `self_update: true` in the agent's YAML file.
+## Migrate from YAML
 
-On the server, run `serve` and `publish` under the same user account and point them
-at the same data directory. New releases become available immediately. For remote
-access, use a certificate valid for the server's DNS name, along with its certificate
-chain and private key.
+The `serve -clients`, `-readers`, `-publishers` and `agent -config` flags and the
+server's shared token have been retired. YAML files are only used for import.
 
-```sh
-infrared serve -data /srv/infrared -listen :8443 -cert /etc/infrared/fullchain.pem -key /etc/infrared/key.pem -clients /etc/infrared/clients.yaml
-```
-
-If you run an HTTPS reverse proxy on the same host, you can use the default listener
-at `127.0.0.1:8080`. On each VPS, set the public server URL and check the catalog.
-
-```sh
-export INFRARED_URL=https://infrared.example.org:8443
-infrared list
-```
-
-The server rereads `clients.yaml` on each request. Remove a client entry to revoke
-its access or replace its hash to rotate its token. Use `{}` to revoke all clients.
-Unknown tokens return `401`, unauthorized pushes return `403`, and downloads outside
-the read list return `404`. If the file becomes unreadable or invalid, the server
-blocks reads and remote pushes until you fix it.
-
-Restrict write access to the data directory to operators authorized to deploy
-software to the VPS clients. The client checks each download's size and SHA-256
-digest against the catalog it receives over HTTPS. It also trusts the server to
-supply updates to Infrared itself.
-
-### Manage clients from the web console
-
-The optional console runs on the same address as the API. Its assets are embedded
-in the Go binary. To try it locally, use an existing `clients.yaml` or create a
-new file containing only `{}`. Generate a separate admin token with
-`openssl rand -hex 32`, save it in a password manager and set it as
-`INFRARED_ADMIN_TOKEN` in the server environment.
-
-```sh
-infrared serve -web -clients ./clients.yaml -data ./data
-```
-
-Open [the console](http://127.0.0.1:8080/admin/) and paste the admin token.
-For remote access, add `-web` to the HTTPS command above and open `/admin/`.
-Restrict this path to administrators if you use a reverse proxy. Reloading the
-page signs you out. Client tokens cannot access the admin API.
-
-- Use **Nuovo client** to grant read and write access independently. You can
-  add a component by name before its first release.
-- Creating a client or selecting **Rigenera token** displays its new token
-  once. Set it as `INFRARED_TOKEN` on the client and restart the agent.
-  Rotation invalidates the previous token immediately.
-- **Salva modifiche** applies permissions on the next request. **Revoca**
-  removes the client and invalidates its token. Installation paths, automatic
-  updates and service restarts remain in each machine's `client.yaml`.
-
-The server needs write access to the directory containing `clients.yaml`.
-Saving atomically replaces the file with mode `0600`, reformats the YAML
-and removes comments. Use one server process to edit the file. If another tab saves
-first, reload the client list and review its changes before retrying.
-
-### Migrate from readers.yaml and publishers.yaml
-
-Copy the entries from both files into `clients.yaml` and keep their hashes. Rename
-`components` to `read` for entries from `readers.yaml` and to `write` for entries
-from `publishers.yaml`. If a machine uses two tokens, you can keep both entries
-under distinct names. To switch to a single token, combine the lists under its
-hash, set `INFRARED_TOKEN` on the client, and unset `INFRARED_PUSH_TOKEN`, which
-takes precedence for pushes. Restart the agent if you changed its environment.
-
-Start the server with `-clients` in place of `-readers` and `-publishers`. The
-server rejects mixed formats. With `-clients`, it ignores the server's shared token.
-Existing deployments can still use the legacy flags or the shared mode shown in
-the local demo.
+1. Start the server with `-web`. With no clients configured, choose **Importa clients.yaml**
+   and select a [unified permissions file](clients.example.yaml). Existing hashes remain
+   valid. For the two older files, first convert `components` to `read` or `write` and
+   ensure names and tokens are distinct. If you shared one token, create a client per VPS.
+2. Select **Piano agente → Importa client.yaml** for each VPS. Upload its
+   [legacy plan](client.example.yaml) using absolute paths. Import replaces the plan
+   after confirmation and ignores the `server` field. Both import APIs take raw YAML
+   in the request body.
+3. Upgrade the binary and systemd unit on each VPS, set the URL and token, and
+   restart the agent without `-config`. Stop any periodic commands managing the
+   same destinations.
 
 ## Push releases from authorized clients
 
@@ -173,57 +255,6 @@ The server checks the size and SHA-256 digest before adding the release to the
 catalog. Existing versions are immutable (`409 Conflict`). Each upload defaults to
 a 10 GiB limit. Set `-max-push-bytes` on `serve` to change it. If you use a reverse
 proxy, allow `PUT /v1/files/{name}/{version}` and the required upload size.
-
-## Run one agent per machine
-
-Copy [client.example.yaml](client.example.yaml) to `/etc/infrared/client.yaml` and
-customize it for the machine. Keep the token in `INFRARED_TOKEN`. The `server` field
-takes precedence over `INFRARED_URL`. If both are unset, the agent connects to
-`http://127.0.0.1:8080`.
-
-```yaml
-interval: 5m
-builds:
-  - name: api-linux-amd64
-    out: /opt/api/api
-    exec: true
-    systemd: api.service
-    interval: 1m
-images:
-  - name: web-docker-amd64
-    compose:
-      file: /opt/stack/compose.yaml
-      service: web
-```
-
-To apply every entry once, including any configured restarts, run
-`infrared agent -config /etc/infrared/client.yaml -once`. The command exits with
-an error if any entry fails. For continuous updates, run one foreground process.
-
-```sh
-infrared agent -config /etc/infrared/client.yaml
-```
-
-The agent reads the file at startup and checks all components immediately. Entries
-due for a check at the same time share one catalog request. Other components keep
-updating even if a build is missing or a download is slow. The agent retries failed
-updates at the next scheduled check.
-
-| Field | Behavior |
-| --- | --- |
-| `name` | Unique catalog name without the `@version` suffix. |
-| `version` | Omit to track the highest version. Set a value such as `1.2.0` to keep that version installed or roll back to it. |
-| `interval` | Defaults to 5 minutes. Each entry can override the global interval with a positive duration such as `30s`, `2m`, or `1h`. |
-| `builds[].out` | Required destination file. The agent resolves relative paths from the directory containing the YAML file. |
-| `builds[].exec` | Set to `true` for file permissions of 0755. The default is 0644. |
-| `builds[].systemd` | Service to restart after installation. Omit to install the build only. |
-| `images[].compose` | Set `file` and `service` to recreate a service. Use `image: ${INFRARED_IMAGE}` in its Compose definition. Omit this section to load the image only. |
-| `self_update` | Set to `true` to check for Infrared updates at the global interval. Defaults to `false`. |
-
-The client rejects unknown fields, duplicate names, duplicate destinations, and
-multiple images assigned to the same service in the same Compose file. Restart the
-agent after editing the YAML file. If you already run periodic commands for individual
-components, stop them before the agent takes over those destinations.
 
 ## Publish and install builds
 
@@ -272,7 +303,7 @@ image until you recreate them.
 
 ## Configure automatic restarts per component
 
-On each VPS, configure restarts for individual YAML entries or pass the corresponding
+Configure restarts for individual plan entries or pass the corresponding
 options to `install` or `load`.
 
 ### Restart a systemd service
@@ -311,8 +342,10 @@ create the service on the first run. When running Compose manually, set
 ### When restarts run and how retries work
 
 Infrared runs the configured action on the first installation, whenever it replaces
-a file or image, and on rollback. If the file or image is already up to date, the
-client skips the action unless a previous attempt failed.
+a file or image, and on rollback. For Compose, the agent remembers the tag and ID
+of the last image it activated. If either changes, it recreates the service even
+when the image is cached. Without that record the first manual update recreates
+the service. Otherwise, an unchanged file or image only triggers a retry after failure.
 
 If the restart or recreation fails, the client keeps the update and records its
 SHA-256 digest under `infrared/` in the user's cache directory. The agent and
@@ -329,7 +362,7 @@ Publish a binary for each target platform on the server.
 infrared publish -data /srv/infrared -file ./infrared-linux-amd64 infrared-linux-amd64@1.1.0
 ```
 
-Set `self_update: true` in the YAML file to enable agent updates. After replacing
+Enable **Aggiorna Infrared** in the plan and grant read access to the matching binary. After replacing
 its binary, the agent waits for active jobs to finish and restarts with the same
 arguments. With `-once`, it exits after installation. To update the client manually,
 run `infrared self-update`.
@@ -360,7 +393,7 @@ User=infrared
 CacheDirectory=infrared
 Environment=XDG_CACHE_HOME=/var/cache
 EnvironmentFile=/etc/infrared/client.env
-ExecStart=/usr/local/bin/infrared agent -config /etc/infrared/client.yaml
+ExecStart=/usr/local/bin/infrared agent
 Restart=on-failure
 RestartSec=15s
 
@@ -368,9 +401,7 @@ RestartSec=15s
 WantedBy=multi-user.target
 ```
 
-Set `INFRARED_TOKEN=your-token` in `/etc/infrared/client.env` and set the file's
-permissions to 0600. Once the binary and YAML file are in place, start the service
-and follow its logs.
+Set `INFRARED_TOKEN` and `INFRARED_URL` in `/etc/infrared/client.env`, one per line. Use mode 0600. Start the service and follow its logs.
 
 ```sh
 systemctl daemon-reload
@@ -378,7 +409,7 @@ systemctl enable --now infrared-agent.service
 journalctl -u infrared-agent.service -f
 ```
 
-After editing the YAML file, run `systemctl restart infrared-agent.service`.
+After changing the environment, run `systemctl restart infrared-agent.service`.
 
 ## Run the tests
 
@@ -389,5 +420,5 @@ go vet ./...
 
 The tests use temporary servers on localhost and isolated directories. They cover
 authentication, version selection, interrupted writes, repeated installations,
-rollback, corrupted downloads, periodic checks, YAML validation, concurrent updates,
+rollback, corrupted downloads, periodic checks, YAML import, SQLite persistence, concurrent updates,
 partial failures, selective restarts, and rejection of invalid self-updates.

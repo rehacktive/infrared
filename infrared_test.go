@@ -15,7 +15,7 @@ import (
 
 func testHandler(t *testing.T, s store) http.Handler {
 	t.Helper()
-	h, err := s.routes("secret", accessPolicy{})
+	h, err := s.routes(testPolicy(t, map[string]clientPermissions{"test": {TokenHash: tokenHash(testToken), Read: []string{"app", "backend", "worker", "slow", "absent"}}}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,7 +26,7 @@ func testClient(t *testing.T, s store) *client {
 	t.Helper()
 	server := httptest.NewTLSServer(testHandler(t, s))
 	t.Cleanup(server.Close)
-	c, err := newClient(server.URL, "secret", time.Minute)
+	c, err := newClient(server.URL, testToken, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func checkFile(t *testing.T, path, expected string) {
 
 func TestInstallAndRollback(t *testing.T) {
 	s := store(t.TempDir())
-	t.Setenv("INFRARED_TOKEN", "secret")
+	t.Setenv("INFRARED_TOKEN", testToken)
 	ctx := t.Context()
 	targetPath := filepath.Join(t.TempDir(), "bin", "app")
 	args := []string{"install", "-out", targetPath, "-exec", "app"}
@@ -150,7 +150,7 @@ func TestStoreAndAuth(t *testing.T) {
 	if _, err := newClient("http://example.org", "x", time.Second); err == nil {
 		t.Fatal("remote plaintext URL")
 	}
-	if err := s.serve(t.Context(), ":8080", "", "", "secret", accessPolicy{}); err == nil {
+	if err := s.serve(t.Context(), ":8080", "", "", accessPolicy{}); err == nil {
 		t.Fatal("remote plaintext listener")
 	}
 }

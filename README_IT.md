@@ -1,160 +1,245 @@
 # Infrared
 
-Un binario Go per distribuire file e immagini Docker a macchine Linux e macOS.
-Ogni client apre una connessione verso il server e sceglie localmente i componenti da seguire.
-Puoi pubblicare le release sul server oppure autorizzare singoli client a inviarle via HTTPS.
-La [console web facoltativa](#gestire-i-client-dalla-console-web) permette di gestire
-token e permessi dei client dallo stesso server.
+[English](README.md)
+
+Infrared distribuisce build e immagini Docker su Linux e macOS con un unico binario Go.
+La console web e gli agenti usano le API del server. SQLite conserva client, hash
+dei token, permessi e piani operativi. I file delle release restano nella directory
+indicata con `-data`.
 
 ## Prova locale
 
-Servono Go 1.24 o successivo e, per le immagini, la CLI Docker con accesso al daemon.
-Compila dalla radice del progetto. Per provare il trasferimento usa tre terminali nella stessa directory.
-
-Nel primo terminale pubblica un file e avvia il server.
+Serve Go 1.24 o successivo. Per le immagini servono anche Docker CLI e il demone Docker.
+In un terminale compila il binario e avvia il server. Il comando stampa il token
+amministratore di prova, da tenere privato.
 
 ```sh
 go build -o infrared .
-export INFRARED_TOKEN=solo-per-prova-locale
-echo 'prima build' > /tmp/infrared-demo.txt
+export INFRARED_ADMIN_TOKEN="$(openssl rand -hex 32)"
+printf '%s\n' "$INFRARED_ADMIN_TOKEN"
+echo 'demo' > /tmp/infrared-demo.txt
 ./infrared publish -file /tmp/infrared-demo.txt demo@1.0.0
-./infrared serve
+./infrared serve -web
 ```
 
-Nel secondo terminale avvia un client che controlla il catalogo ogni cinque secondi.
+Apri [la console](http://127.0.0.1:8080/admin/) e accedi con il token appena generato.
+
+1. Premi **Nuovo client**, scegli un nome e abilita la lettura di `demo`.
+2. In **Piano agente**, premi **Build**, scegli `demo` e inserisci `/tmp/infrared-installed.txt` come destinazione.
+3. Premi **Crea client**. Copia il token del client, visibile solo in questo momento.
+4. In un secondo terminale sostituisci `<client-token>` con il token del client.
 
 ```sh
-export INFRARED_TOKEN=solo-per-prova-locale
-./infrared list
-./infrared install -out ./demo.txt -interval 5s demo
+export INFRARED_URL=http://127.0.0.1:8080
+export INFRARED_TOKEN='<client-token>'
+./infrared agent -once
+cat /tmp/infrared-installed.txt
+./infrared agent
 ```
 
-Da un terzo terminale, nella stessa directory, pubblica la seconda versione.
+`-once` applica il piano una sola volta e restituisce un errore se un'operazione fallisce.
+Senza il flag, un solo processo gestisce tutti i componenti. Usa Ctrl+C per fermarlo.
 
-```sh
-echo 'seconda build' > /tmp/infrared-demo.txt
-./infrared publish -file /tmp/infrared-demo.txt demo@1.1.0
-```
+## Server e accesso remoto
 
-Entro il controllo successivo `demo.txt` conterrà la seconda build. Ferma il client con Ctrl+C.
-Per ripristinare la prima versione esegui `./infrared install -out ./demo.txt demo@1.0.0`.
+Il primo avvio crea `./data/infrared.db` con permessi 0600. Usa `-db FILE` per scegliere
+un'altra posizione. Mantieni il database e le release su volumi persistenti, con accesso
+limitato all'utente del server. Per una copia a server fermo salva entrambi.
 
-## Server e VPS
+Imposta sul server un `INFRARED_ADMIN_TOKEN` stabile e dedicato di 64 cifre esadecimali
+minuscole. Conservalo in un gestore di segreti. `-web` abilita la console e le API
+amministrative. `-admin-api` abilita solo queste API. Senza entrambi, le API dei client
+restano disponibili con i permessi già presenti in SQLite.
 
-Compila per la piattaforma di destinazione. Ad esempio, per una VPS Linux x86-64:
+Per ascoltare fuori da localhost servono HTTPS e un certificato valido. In alternativa
+usa un reverse proxy HTTPS davanti a `127.0.0.1:8080`. Limita l'accesso a `/admin/`.
+Chi amministra il server decide quali file installare e quali servizi riavviare sulle
+VPS. Esegui gli agenti con i soli privilegi necessari.
 
 ```sh
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o infrared-linux-amd64 .
+infrared serve -web -data /srv/infrared -listen :8443 -cert /etc/infrared/fullchain.pem -key /etc/infrared/key.pem
 ```
 
-Copia il binario sulla VPS come `/usr/local/bin/infrared`. Per ARM64 usa `GOARCH=arm64`.
+## Permessi e piano agente
 
-### Un solo file di permessi per tutti i client
+- **Permessi** assegna lettura e scrittura per nome di componente. Puoi inserire il
+  nome prima della pubblicazione. Serve almeno un permesso. La scrittura consente
+  il push di nuove versioni, la lettura abilita catalogo e download. Un client di CI
+  può avere solo scrittura e un piano vuoto.
+- **Piano agente** configura le build e le immagini da seguire tra i componenti leggibili.
+  Specifica percorsi assoluti sulla VPS. Lascia vuota la versione per seguire la più
+  recente oppure scegli una release suggerita o digita `X.Y.Z` per fissarla.
+  Ogni voce può modificare l'intervallo generale di 5 minuti e configurare un riavvio.
+- **Salva modifiche** aggiorna SQLite in una transazione. I permessi valgono dalla
+  richiesta successiva. **Revoca** rimuove il client. **Rigenera token** rende
+  inutilizzabile quello precedente. Aggiorna la variabile sulla VPS e riavvia l'agente.
+- Sulla VPS imposta `INFRARED_URL=https://infrared.example.org:8443` e
+  `INFRARED_TOKEN`, poi esegui `infrared agent`. L'agente legge il piano all'avvio
+  e ogni 30 secondi, configurabili con `-poll 15s`. Un piano invariato mantiene le
+  scadenze dei singoli componenti. Se cambiano solo le versioni, l'agente mantiene
+  i lavori in corso e gli intervalli degli altri componenti. Per le altre modifiche
+  riavvia i lavori. Se il piano è vuoto o non raggiungibile sospende gli
+  aggiornamenti e continua a interrogare il server. I file installati rimangono sulla VPS.
 
-Esegui `infrared client-token` una volta per ogni VPS o processo di CI. Salva la
-prima riga (`INFRARED_TOKEN=...`) nel file `/etc/infrared/client.env` della VPS con
-permessi 0600 o tra i segreti della CI. Per la CLI esporta la stessa variabile nella
-shell. Invia a chi gestisce il server soltanto la seconda riga (`token_sha256: ...`).
+## Stato dei client
 
-Sul server copia [clients.example.yaml](clients.example.yaml) in
-`/etc/infrared/clients.yaml`. Sostituisci i segnaposto con gli hash e assegna a
-ogni client un nome e un token univoci.
+Seleziona un client e apri **Stato**. La console aggiorna i dati ogni 15 secondi
+senza modificare il piano in corso di editing. L'ultimo contatto è l'ora in cui il
+server ha ricevuto una richiesta autenticata, anche da un comando singolo o da CI.
+Un client è **Online** per tre intervalli di polling dall'ultimo contatto, con una
+soglia minima di 90 secondi. Poi risulta **Offline**. **Mai connesso** indica
+che il server non ha ancora registrato richieste per quel client.
 
-```yaml
-vps-api:
-  token_sha256: "<hash-from-vps-api>"
-  read: [api-linux-amd64, assets, infrared-linux-amd64]
-ci-api:
-  token_sha256: "<hash-from-ci-api>"
-  read: [assets, api-linux-amd64]
-  write: [api-linux-amd64, api-docker-amd64]
-ci-web:
-  token_sha256: "<hash-from-ci-web>"
-  write: [web-docker-amd64]
+La colonna **Installata** mostra l'ultima versione confermata dopo il controllo
+del file o dell'immagine Docker. Un download fallito mantiene la versione
+precedente. Se fallisce il riavvio di systemd o la ricreazione con Compose,
+vedrai la versione installata e l'errore di attivazione. Lo storico conserva
+gli ultimi 20 errori per client, anche dopo un tentativo riuscito.
+
+Aggiorna e riavvia sia il server sia gli agenti. SQLite aggiunge le tabelle al
+primo avvio. I client precedenti aggiornano l'ultimo contatto ma non inviano
+versioni ed errori. Se un rapporto non raggiunge il server, resta disponibile
+solo il log locale. La revoca elimina anche lo storico del client.
+
+### Aggiornare subito una build o un'immagine e fare rollback
+
+In **Client → Stato**, premi **Aggiorna ora** sulla riga del componente.
+In **Versione da installare** trovi le release compatibili pubblicate sul server.
+La selezione iniziale rispecchia il piano salvato.
+
+- Per tornare, ad esempio, dalla `2.0.0` alla `1.0.0`, seleziona `1.0.0`,
+  verifica client e versioni e premi **Conferma rollback**.
+- Una versione numerata resta fissa per quel componente su quel client, anche se
+  scegli la più recente. I controlli periodici continuano a verificare quella versione.
+- Per riprendere gli aggiornamenti automatici scegli **Segui l’ultima versione**
+  e premi **Salva e aggiorna**.
+
+Il server salva il piano e la richiesta in una transazione. La scelta resta
+valida anche se la richiesta immediata scade o l'installazione fallisce.
+L'agente applica le regole systemd o Docker Compose del componente. Il rollback
+riguarda la build o l'immagine e lascia invariati i dati applicativi.
+
+La riga mostra l'avanzamento e l'esito. Le richieste duplicate vengono accorpate.
+Se l'agente è offline, la richiesta resta in coda per 10 minuti. Per riceverla
+occorre eseguire `infrared agent` in modalità continua, senza `-once`. L'agente
+apre una richiesta HTTP in uscita e la rinnova ogni 25 secondi. Sulla VPS non
+servono porte in ingresso. Se usi un reverse proxy, imposta un timeout di lettura
+superiore a 25 secondi.
+
+## File e versioni
+
+Dopo l'accesso apri **File e versioni** accanto a **Client**. Il catalogo raggruppa
+le versioni per componente, evidenzia la più recente e mostra lo spazio occupato
+dai file filtrati. Cerca per nome, versione, tag Docker o SHA-256. Da **Dettagli**
+puoi copiare il digest e vedere quali piani richiedono la versione. Il catalogo
+mostra le release sul server. Lo stato di installazione sulle VPS può differire.
+
+Usa **Carica build** o **Nuova versione** per pubblicare un file. Per le immagini
+usa `infrared push -image`. Puoi scaricare ogni build e ogni archivio Docker.
+Il cestino elimina definitivamente solo la versione confermata, senza modificare
+i piani. Prima di procedere controlla i piani con versione fissa. Se elimini la
+release più recente, gli agenti che seguono gli aggiornamenti potrebbero tornare
+alla versione precedente. Se vuoi conservare il file, scaricalo prima di eliminarlo.
+
+### Installare una versione su più client
+
+1. In **File e versioni**, premi **Installa** sulla riga della release desiderata.
+2. Seleziona uno o più client. Puoi filtrare per nome e selezionare tutti i client
+   visibili. Servono il permesso di lettura e una voce di tipo compatibile nel
+   **Piano agente**. Ogni client mantiene la propria destinazione e i propri riavvii.
+3. Premi **Rivedi selezione**, controlla i rollback e conferma con **Installa su N client**.
+
+Il server fissa la versione e accoda le richieste in un'unica transazione.
+Se una destinazione non è valida, nessun piano viene modificato. Gli agenti
+connessi lavorano in parallelo e ogni installazione ha un esito indipendente.
+Gli agenti offline applicano il piano alla riconnessione. Puoi seguire gli
+esiti nella finestra o in **Client → Stato**. Per riprendere gli aggiornamenti
+automatici scegli **Segui l’ultima versione** per il singolo client.
+
+## API
+
+Invia `Authorization: Bearer <token>` con ogni richiesta. Per modificare client
+e piani o richiedere un aggiornamento manuale usa `If-Match` con l'ultimo `ETag`
+completo di virgolette ottenuto da `GET /admin/api/clients`. Per eliminare una
+release usa invece il suo SHA-256 tra virgolette in `If-Match`. Se ricevi `412`,
+ricarica i dati prima di riprovare. Le richieste di configurazione hanno un limite
+di 1 MiB. Le build usano il limite `-max-push-bytes`.
+
+| Metodo e percorso | Token | Funzione |
+|---|---|---|
+| `GET /admin/api/clients` | Amministratore | Client, permessi, piani, catalogo e revisione |
+| `GET /admin/api/status` | Amministratore | Ultimi contatti, versioni, errori e aggiornamenti manuali, tempi in millisecondi Unix |
+| `POST /admin/api/clients/{name}/updates/{component}` | Amministratore | Aggiorna un componente del piano con versione facoltativa, risposta `202` e `ETag` aggiornato |
+| `POST /v1/updates/next` | Client | Attende una richiesta per il proprio piano (`X-Infrared-Plan`) per un massimo di 25 secondi |
+| `POST /v1/status` | Client | Registra l'esito di un controllo o aggiornamento per il proprio token |
+| `POST /admin/api/clients` | Amministratore | Azione JSON su un client |
+| `POST /admin/api/import` | Amministratore | Importa il vecchio YAML dei permessi nel database vuoto |
+| `POST /admin/api/clients/{name}/import` | Amministratore | Importa il piano YAML di una VPS |
+| `GET /admin/api/releases` | Amministratore | Tutte le release e i piani associati |
+| `GET /admin/api/releases/{name}/{version}` | Amministratore | Scarica una versione |
+| `POST /admin/api/releases/{name}/{version}/install` | Amministratore | Fissa la release e richiede l'installazione sui client selezionati |
+| `PUT /admin/api/releases/{name}/{version}` | Amministratore | Carica una build nel corpo della richiesta |
+| `DELETE /admin/api/releases/{name}/{version}` | Amministratore | Elimina una versione |
+| `GET /v1/config` | Client | Solo il piano associato al token |
+| `GET /v1/releases` | Client | Catalogo filtrato |
+| `GET /v1/files/{name}/{version}` | Client | Download |
+| `PUT /v1/files/{name}/{version}` | Client | Push |
+
+Per installare una release su più client invia a `/install` il corpo
+`{"clients":["vps-01","vps-02"],"sha256":"<sha256>"}` con il digest del catalogo
+e l'`If-Match` dei client. La risposta `202` include l'`ETag` aggiornato e una
+richiesta per nome client. Cerca ogni ID in `GET /admin/api/status` per l'esito.
+
+Per un aggiornamento manuale del singolo client invia `{"version":"1.0.0"}` per fissare una release,
+`{"version":""}` per seguire l'ultima o un corpo vuoto per mantenere il piano.
+Usa l'`ETag` della risposta per la modifica successiva. Una versione incompatibile
+o una richiesta in corso per una versione diversa restituisce `409`.
+
+Esempio di richiesta JSON per creare un client con un piano completo.
+
+```json
+{
+  "action": "create",
+  "name": "vps-api",
+  "read": ["api-linux-amd64", "web-docker-amd64"],
+  "write": [],
+  "config": {
+    "interval": "5m",
+    "self_update": false,
+    "builds": [
+      {"name": "api-linux-amd64", "out": "/opt/api/api", "exec": true,
+       "interval": "1m", "systemd": "api.service"}
+    ],
+    "images": [
+      {"name": "web-docker-amd64", "version": "1.2.0",
+       "compose": {"file": "/opt/stack/compose.yaml", "service": "web"}}
+    ]
+  }
+}
 ```
 
-- `read` permette di vedere nel catalogo e scaricare tutte le versioni dei componenti elencati.
-- `write` permette di pubblicare nuove versioni dei componenti elencati. Le release esistenti sono immutabili.
-- Ometti una lista per negare quel permesso. Per concedere entrambe le operazioni, inserisci il componente in entrambe le liste.
+Per modificare i permessi usa `action: update` con `name`, `read` e `write`.
+Se ometti `config` il piano resta invariato. Per sostituire solo il piano usa
+`action: plan`, `name` e `config`. Con `config: {}` lo svuoti. Le azioni `rotate` e
+`delete` richiedono il nome. Solo `create` e `rotate` restituiscono `token`.
+Un token sconosciuto riceve `401`, un push vietato `403` e un download non autorizzato `404`.
 
-Usa i nomi esatti del catalogo, senza tag Docker, versioni o caratteri jolly.
-Nell'esempio `ci-api` può leggere e pubblicare la build API, soltanto scaricare
-`assets` e soltanto pubblicare l'immagine API. Il catalogo di `ci-web` è vuoto.
-Per consentire l'autoaggiornamento dell'agente, aggiungi il binario della piattaforma
-a `read` e imposta `self_update: true` nel file YAML dell'agente.
+## Migrazione da YAML
 
-Sul server, esegui `serve` e `publish` con lo stesso utente e la stessa directory dati.
-Il server legge le nuove pubblicazioni senza riavvio. Per l'accesso remoto usa un certificato
-valido per il nome DNS del server, con la relativa catena e chiave privata.
+I flag `serve -clients`, `-readers`, `-publishers` e `agent -config` e il token
+condiviso del server sono stati rimossi. I file YAML sono usati solo per l'importazione.
 
-```sh
-infrared serve -data /srv/infrared -listen :8443 -cert /etc/infrared/fullchain.pem -key /etc/infrared/key.pem -clients /etc/infrared/clients.yaml
-```
-
-Con un reverse proxy HTTPS sulla stessa macchina puoi usare il listener predefinito
-`127.0.0.1:8080`. Su ogni VPS imposta l'URL esterno e verifica il catalogo con il suo token.
-
-```sh
-export INFRARED_URL=https://infrared.example.org:8443
-infrared list
-```
-
-Il server rilegge `clients.yaml` a ogni richiesta. Per revocare un client rimuovi
-la sua voce, per cambiare token sostituisci l'hash. Usa `{}` per revocare tutti i
-client. Un token sconosciuto riceve `401`, un push vietato `403` e un download
-fuori elenco `404`. Se il file diventa illeggibile o non valido, il server blocca
-letture e pubblicazioni remote finché lo correggi.
-
-Limita la scrittura nella directory dati agli operatori autorizzati a distribuire
-software alle VPS. Il client verifica dimensione e SHA-256 rispetto al catalogo
-ricevuto tramite HTTPS. Il server è la fonte di fiducia anche per l'autoaggiornamento.
-
-### Gestire i client dalla console web
-
-La console è facoltativa, usa lo stesso indirizzo delle API ed è inclusa nel
-binario Go. Per provarla in locale usa un `clients.yaml` esistente oppure crea
-un nuovo file contenente solo `{}`. Genera un token amministrativo dedicato con
-`openssl rand -hex 32`, salvalo in un gestore di password e imposta il valore
-nella variabile d'ambiente `INFRARED_ADMIN_TOKEN` del server.
-
-```sh
-infrared serve -web -clients ./clients.yaml -data ./data
-```
-
-Apri [la console](http://127.0.0.1:8080/admin/) e incolla il token amministratore.
-Per l'accesso remoto aggiungi `-web` al comando HTTPS precedente e apri `/admin/`.
-Se usi un reverse proxy, limita questo percorso agli amministratori. Ricaricando
-la pagina dovrai accedere di nuovo. I token dei client non consentono di usare
-le API amministrative.
-
-- Con **Nuovo client** assegni lettura e scrittura in modo indipendente. Puoi
-  aggiungere un componente per nome anche prima della prima pubblicazione.
-- La creazione e **Rigenera token** mostrano il nuovo token una sola volta.
-  Impostalo come `INFRARED_TOKEN` sul client e riavvia l'agente. La rigenerazione
-  invalida subito il token precedente.
-- **Salva modifiche** applica i permessi dalla richiesta successiva. **Revoca**
-  elimina il client e invalida il token. Percorsi di installazione, aggiornamenti
-  automatici e riavvii restano nel `client.yaml` di ogni macchina.
-
-Il server deve poter scrivere nella directory di `clients.yaml`. Il salvataggio
-sostituisce il file in modo atomico con permessi `0600`, riformatta lo YAML e
-rimuove i commenti. Usa un solo processo server per modificare il file. Se
-un'altra scheda salva per prima, ricarica l'elenco dei client e verifica le
-modifiche prima di riprovare.
-
-### Migrazione da readers.yaml e publishers.yaml
-
-Copia le voci dei due file in `clients.yaml`, mantenendo gli hash. Rinomina
-`components` in `read` per le voci di `readers.yaml` e in `write` per quelle di
-`publishers.yaml`. Se una macchina usa due token, puoi conservare due voci con nomi
-diversi. Per passare a un solo token, riunisci le liste sotto l'hash scelto,
-imposta `INFRARED_TOKEN` sul client e rimuovi `INFRARED_PUSH_TOKEN`, che ha la
-precedenza per il push. Riavvia l'agente se ne hai cambiato l'ambiente.
-
-Avvia il server con `-clients` al posto di `-readers` e `-publishers`. Il server
-rifiuta l'uso simultaneo dei due formati. Con `-clients` ignora il token condiviso
-del server. I vecchi flag e la modalità condivisa della prova locale restano
-disponibili per le installazioni esistenti.
+1. Avvia il server con `-web`. Se non ci sono client, scegli **Importa clients.yaml**
+   con il [formato unificato](clients.example.yaml). Gli hash restano validi.
+   Se usavi i due vecchi file, converti `components` in `read` o `write` e conserva
+   nomi e token univoci. Se usavi un token condiviso, crea un client per VPS.
+2. Per ogni VPS seleziona **Piano agente → Importa client.yaml** e carica il
+   [vecchio piano](client.example.yaml) con percorsi assoluti. L'importazione sostituisce
+   il piano dopo la conferma. Il campo `server` viene ignorato. Le due API di importazione
+   accettano lo YAML direttamente nel corpo della richiesta.
+3. Aggiorna il binario e l'unità systemd delle VPS, imposta URL e token e riavvia
+   l'agente senza `-config`. Ferma eventuali comandi periodici sulle stesse destinazioni.
 
 ## Push da client autorizzati
 
@@ -171,55 +256,6 @@ Il server verifica dimensione e SHA-256 prima di aggiungere la release al catalo
 Le versioni esistenti sono immutabili (`409 Conflict`). Il limite predefinito è
 10 GiB per invio. Puoi cambiarlo con `-max-push-bytes` su `serve`. Se usi un reverse
 proxy, abilita `PUT /v1/files/{name}/{version}` e adegua il limite di caricamento.
-
-## Un agente per macchina
-
-Copia [client.example.yaml](client.example.yaml) in `/etc/infrared/client.yaml` e adattalo
-alla VPS. Salva il token in `INFRARED_TOKEN`. Il campo `server` ha la precedenza su
-`INFRARED_URL`. Se mancano entrambi, l'agente contatta `http://127.0.0.1:8080`.
-
-```yaml
-interval: 5m
-builds:
-  - name: api-linux-amd64
-    out: /opt/api/api
-    exec: true
-    systemd: api.service
-    interval: 1m
-images:
-  - name: web-docker-amd64
-    compose:
-      file: /opt/stack/compose.yaml
-      service: web
-```
-
-Per applicare tutte le voci una sola volta, comprese le azioni di riavvio configurate, esegui
-`infrared agent -config /etc/infrared/client.yaml -once`. Il comando termina con errore se
-almeno una voce fallisce. Per avviare il controllo continuo usa un solo processo in primo piano.
-
-```sh
-infrared agent -config /etc/infrared/client.yaml
-```
-
-L'agente legge il file all'avvio e controlla subito tutti i componenti. Condivide il catalogo
-tra le voci da controllare insieme. Se una build manca o un download richiede tempo, gli altri
-componenti proseguono. L'agente ritenta gli aggiornamenti falliti al controllo successivo.
-
-| Campo | Comportamento |
-| --- | --- |
-| `name` | Nome univoco nel catalogo, senza `@versione`. |
-| `version` | Se omesso segue la versione più alta. Un valore come `1.2.0` mantiene quella versione a ogni controllo, anche per un rollback. |
-| `interval` | Intervallo generale di 5 minuti per impostazione predefinita. Ogni voce può indicare una durata positiva come `30s`, `2m` o `1h`. |
-| `builds[].out` | File di destinazione obbligatorio. I percorsi relativi nel file YAML partono dalla directory del file stesso. |
-| `builds[].exec` | Con `true` installa il file con permessi 0755, altrimenti 0644. |
-| `builds[].systemd` | Servizio da riavviare dopo l'installazione. Ometti il campo per installare soltanto la build. |
-| `images[].compose` | Specifica `file` e `service` per ricreare il servizio. Ometti la sezione per caricare soltanto l'immagine. Nel servizio usa `image: ${INFRARED_IMAGE}`. |
-| `self_update` | Con `true` l'agente segue anche il binario Infrared all'intervallo generale. Il valore predefinito è `false`. |
-
-Il client rifiuta campi sconosciuti, nomi ripetuti, destinazioni duplicate e più immagini
-assegnate allo stesso servizio nello stesso file Compose. Dopo una modifica al file YAML
-riavvia l'agente. Se usavi i comandi periodici per i singoli componenti, fermali prima
-di gestire le stesse destinazioni con l'agente.
 
 ## Build
 
@@ -266,7 +302,7 @@ I container già avviati continuano a usare l'immagine precedente fino alla ricr
 
 ## Riavvio automatico per componente
 
-Le opzioni di attivazione si applicano a ciascuna voce YAML o al singolo comando
+Le opzioni di attivazione si applicano a ciascuna voce del piano o al singolo comando
 `install` o `load` della VPS.
 
 ### Servizio systemd
@@ -303,8 +339,11 @@ imposta `INFRARED_IMAGE` nella shell o nel file `.env` del progetto.
 ### Controlli e nuovi tentativi
 
 L'azione scatta alla prima installazione, a ogni sostituzione effettiva e al rollback.
-Se il file o l'immagine sono già presenti, il client salta l'azione, salvo un tentativo
-precedente fallito. Se l'attivazione fallisce, il client conserva l'aggiornamento e
+Per Compose l'agente memorizza il tag e l'ID dell'ultima immagine attivata.
+Se cambiano, ricrea il servizio anche quando l'immagine è già in cache.
+In assenza di questa registrazione il primo aggiornamento manuale ricrea il servizio.
+Negli altri casi, a parità di file o immagine, il client riprova solo dopo un tentativo
+fallito. Se l'attivazione fallisce, il client conserva l'aggiornamento e
 registra il suo SHA-256 nella cache dell'utente sotto `infrared/`. Con `-interval`
 riprova al controllo successivo. In modalità singola restituisce un errore e puoi
 ripetere lo stesso comando con lo stesso utente e la stessa cache.
@@ -319,7 +358,7 @@ Sul server pubblica il binario per ciascuna piattaforma.
 infrared publish -data /srv/infrared -file ./infrared-linux-amd64 infrared-linux-amd64@1.1.0
 ```
 
-Per aggiornare l'agente imposta `self_update: true` nel file YAML. Dopo la sostituzione
+Abilita **Aggiorna Infrared** nel piano e concedi la lettura del binario per la VPS. Dopo la sostituzione
 del binario l'agente attende i lavori in corso e si riavvia con gli stessi argomenti.
 Con `-once` termina dopo l'installazione. Per aggiornare manualmente il client puoi
 eseguire `infrared self-update`. L'utente deve poter
@@ -347,7 +386,7 @@ User=infrared
 CacheDirectory=infrared
 Environment=XDG_CACHE_HOME=/var/cache
 EnvironmentFile=/etc/infrared/client.env
-ExecStart=/usr/local/bin/infrared agent -config /etc/infrared/client.yaml
+ExecStart=/usr/local/bin/infrared agent
 Restart=on-failure
 RestartSec=15s
 
@@ -355,8 +394,7 @@ RestartSec=15s
 WantedBy=multi-user.target
 ```
 
-In `/etc/infrared/client.env` imposta `INFRARED_TOKEN=valore` con permessi 0600.
-Con il binario e il file YAML già installati, avvia il servizio e controlla i log.
+In `/etc/infrared/client.env` imposta `INFRARED_TOKEN` e `INFRARED_URL`, una variabile per riga. Assegna al file i permessi 0600. Avvia il servizio e controlla i log.
 
 ```sh
 systemctl daemon-reload
@@ -364,7 +402,7 @@ systemctl enable --now infrared-agent.service
 journalctl -u infrared-agent.service -f
 ```
 
-Dopo aver modificato il file YAML, esegui `systemctl restart infrared-agent.service`.
+Dopo aver modificato le variabili d'ambiente, esegui `systemctl restart infrared-agent.service`.
 
 ## Verifica
 
@@ -375,5 +413,5 @@ go vet ./...
 
 I test usano server temporanei su localhost e directory isolate. Coprono autenticazione,
 versionamento, scritture interrotte, installazioni ripetute, rollback, download corrotti,
-controllo periodico, validazione YAML, aggiornamenti simultanei, errori parziali,
+controllo periodico, migrazione YAML, persistenza SQLite, aggiornamenti simultanei, errori parziali,
 riavvii selettivi e rifiuto di un autoaggiornamento non valido.

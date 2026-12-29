@@ -18,7 +18,7 @@ func pushClient() (*client, error) {
 		token = os.Getenv("INFRARED_TOKEN")
 	}
 	if !validDigest.MatchString(token) {
-		return nil, errors.New("imposta INFRARED_TOKEN con la credenziale generata da infrared client-token o usa INFRARED_PUSH_TOKEN")
+		return nil, errors.New("imposta INFRARED_TOKEN con il token del client oppure usa INFRARED_PUSH_TOKEN")
 	}
 	return clientForServer("", token)
 }
@@ -79,10 +79,16 @@ func (s store) receive(w http.ResponseWriter, req *http.Request, publisher strin
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	s.saveUpload(w, req, publisher, limit, r)
+}
+
+func (s store) saveUpload(w http.ResponseWriter, req *http.Request, publisher string, limit int64, r release) {
 	body := http.MaxBytesReader(w, req.Body, limit)
 	saved, err := s.publish(r, func(w io.Writer) error {
-		if _, err := io.Copy(w, body); err != nil {
+		if n, err := io.Copy(w, body); err != nil {
 			return err
+		} else if n != req.ContentLength {
+			return io.ErrUnexpectedEOF
 		}
 		return req.Context().Err()
 	})

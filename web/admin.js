@@ -4,13 +4,17 @@ const byId = id => document.getElementById(id);
 const validName = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 let admin = "", revision = "", selected = "";
 let clients = {}, catalog = {};
+let planReleases = [], versionListID = 0;
 let dirty = false, busy = false;
 
 byId("host").textContent = location.host;
 
 function clearSession() {
+  resetActivity();
+  resetLibrary();
   admin = revision = selected = "";
   clients = catalog = {};
+  planReleases = [];
   dirty = false;
   byId("secret").close();
   byId("token").value = "";
@@ -20,6 +24,7 @@ function clearSession() {
   byId("filter").value = "";
   byId("list").replaceChildren();
   byId("rows").replaceChildren();
+  byId("targets").replaceChildren();
   byId("dashboard").hidden = byId("logout").hidden = true;
   byId("login").hidden = false;
   byId("password").focus();
@@ -41,6 +46,10 @@ function clientList() {
     const detail = document.createElement("small");
     detail.textContent = "Lettura " + (client.read?.length || 0) + "  ·  Scrittura " + (client.write?.length || 0);
     label.append(detail);
+    const presence = document.createElement("small");
+    presence.dataset.client = name;
+    label.append(presence);
+    clientPresence(presence);
     button.append(label);
     button.setAttribute("aria-current", name === selected);
     button.onclick = () => {
@@ -78,6 +87,7 @@ function addRow(name, client) {
 }
 
 function edit(name, creating = false, message = "") {
+  const tab = creating ? "permissions" : selected === name ? currentTab : "activity";
   selected = name;
   dirty = false;
   clientList();
@@ -93,6 +103,9 @@ function edit(name, creating = false, message = "") {
   byId("save").disabled = byId("cancel").disabled = !creating;
   byId("status").textContent = message;
   byId("rows").replaceChildren();
+  byId("targets").replaceChildren();
+  byId("importPlan").hidden = creating;
+  byId("activityTab").hidden = creating;
   if (!creating && !name) return;
   const client = clients[name] || {};
   const components = new Set(Object.keys(catalog));
@@ -103,6 +116,14 @@ function edit(name, creating = false, message = "") {
   }
   for (const component of [...components].sort()) addRow(component, client);
   if (!components.size) byId("status").textContent = "Aggiungi il primo componente per nome.";
+  const config = client.config || {};
+  byId("interval").value = config.interval || "5m";
+  byId("selfUpdate").checked = Boolean(config.self_update);
+  byId("selfHint").hidden = !config.self_update;
+  for (const kind of ["builds", "images"]) {
+    for (const target of config[kind] || []) addTarget(kind, target);
+  }
+  showTab(tab);
   if (creating) byId("name").focus();
 }
 
@@ -110,27 +131,35 @@ function changed() {
   dirty = true;
   byId("status").textContent = "Modifiche non salvate";
   byId("cancel").disabled = byId("save").disabled = false;
+  byId("save").parentElement.hidden = false;
 }
 
 function canDiscard() {
   return !dirty || confirm("Vuoi scartare le modifiche non salvate?");
 }
 
-async function request(change) {
+async function request(change, file) {
   if (busy) return;
   busy = true;
   byId("authError").textContent = byId("error").textContent = "";
-  byId("dashboard").inert = byId("auth").inert = byId("logout").disabled = true;
+  byId("sections").inert = byId("dashboard").inert = byId("auth").inert = byId("logout").disabled = true;
   const headers = {Authorization: "Bearer " + admin};
   const options = {headers, redirect: "error", credentials: "omit"};
+  let path = "api/clients";
   if (change) {
     headers["If-Match"] = revision;
     headers["Content-Type"] = "application/json";
     options.method = "POST";
-    options.body = JSON.stringify(change);
+    if (file) {
+      path = change.name ? "api/clients/" + encodeURIComponent(change.name) + "/import" : "api/import";
+      headers["Content-Type"] = "application/yaml";
+      options.body = file;
+    } else {
+      options.body = JSON.stringify(change);
+    }
   }
   try {
-    const response = await fetch("api/clients", options);
+    const response = await fetch(path, options);
     if (!response.ok) {
       if (response.status === 401) clearSession();
       throw new Error(await response.text());
@@ -141,11 +170,13 @@ async function request(change) {
     revision = result.revision;
     if (!change) catalog = result.catalog || {};
     byId("login").hidden = true;
+    byId("sections").hidden = false;
     byId("dashboard").hidden = byId("logout").hidden = false;
     byId("filter").value = "";
     const name = change?.name || selected;
     const next = Object.hasOwn(clients, name) ? name : Object.keys(clients).sort()[0];
     edit(next || "", false, change ? "Modifiche salvate" : "");
+    refreshActivity();
     if (result.token) {
       byId("tokenTitle").textContent = "Token di " + name;
       byId("token").value = result.token;
@@ -158,7 +189,7 @@ async function request(change) {
     byId(login ? "authError" : "error").textContent = error instanceof TypeError ?
       "Connessione interrotta. Ricarica per verificare lo stato." : error.message;
   } finally {
-    byId("dashboard").inert = byId("auth").inert = byId("logout").disabled = false;
+    byId("sections").inert = byId("dashboard").inert = byId("auth").inert = byId("logout").disabled = false;
     busy = false;
   }
 }
@@ -202,7 +233,7 @@ byId("save").onclick = () => {
   } else if (!read.length && !write.length) {
     byId("error").textContent = "Seleziona almeno un permesso. Per rimuovere tutti gli accessi usa Revoca.";
   } else {
-    request({action: selected ? "update" : "create", name, read, write});
+    request({action: selected ? "update" : "create", name, read, write, config: collectPlan()});
   }
 };
 byId("rotate").onclick = () => {
@@ -227,3 +258,113 @@ byId("copy").onclick = async () => {
 byId("done").onclick = () => byId("secret").close();
 byId("secret").onclose = () => { byId("token").value = ""; };
 window.addEventListener("pagehide", clearSession);
+
+let currentTab = "activity";
+function showTab(tab) {
+  currentTab = tab;
+  for (const id of ["activity", "permissions", "plan"]) {
+    byId(id).hidden = id !== tab;
+    byId(id + "Tab").setAttribute("aria-pressed", id === tab);
+  }
+  byId("save").parentElement.hidden = tab === "activity" && !dirty;
+  if (tab === "activity") renderActivity();
+  if (tab === "plan") {
+    loadPlanVersions();
+    for (const field of byId("targets").children) {
+      const select = field.querySelector("select");
+      updateChoices(field, select.value);
+    }
+  }
+}
+
+async function loadPlanVersions() {
+  try {
+    const response = await releaseRequest("api/releases");
+    planReleases = await response.json();
+  } catch {
+    // Keep manual entry available even when the catalog is unavailable.
+    planReleases = [];
+  }
+  for (const field of byId("targets").children) updateVersionList(field);
+}
+
+function updateVersionList(field) {
+  const name = field.querySelector("[name=component]").value;
+  const image = field.dataset.kind === "images";
+  const items = planReleases.filter(r => r.name === name && Boolean(r.image) === image);
+  field.querySelector("datalist").replaceChildren(...items.map(r =>
+    new Option([r.image, r.latest && "Ultima"].filter(Boolean).join(" · "), r.version)));
+}
+
+function updateChoices(field, current) {
+  const select = field.querySelector("select");
+  const kind = field.dataset.kind === "builds" ? "Build" : "Docker";
+  const names = checked("read").filter(name => !Object.hasOwn(catalog, name) || catalog[name] === kind);
+  if (current && !names.includes(current)) names.unshift(current);
+  select.replaceChildren(new Option("Scegli componente", ""));
+  for (const name of names) select.add(new Option(name, name));
+  select.value = current;
+}
+
+function addTarget(kind, target) {
+  const field = byId("target").content.firstElementChild.cloneNode(true);
+  field.dataset.kind = kind;
+  field.querySelector("legend").textContent = kind === "builds" ? "Build" : "Immagine Docker";
+  updateChoices(field, target?.name || "");
+  const list = document.createElement("datalist");
+  list.id = "versions-" + ++versionListID;
+  field.append(list);
+  field.querySelector("[name=version]").setAttribute("list", list.id);
+  field.querySelector("[name=component]").onchange = () => updateVersionList(field);
+  updateVersionList(field);
+  for (const input of field.querySelectorAll("input")) {
+    if (input.type === "checkbox") input.checked = Boolean(target?.exec);
+    else input.value = target?.[input.name] || target?.compose?.[input.name] || "";
+  }
+  field.querySelector("button").onclick = () => {
+    field.remove();
+    changed();
+  };
+  byId("targets").append(field);
+  if (!target) {
+    changed();
+    field.querySelector("select").focus();
+  }
+}
+
+function collectPlan() {
+  const config = {interval: byId("interval").value.trim(), self_update: byId("selfUpdate").checked, builds: [], images: []};
+  for (const field of byId("targets").children) {
+    const value = name => field.querySelector("[name=" + name + "]").value.trim();
+    const item = {name: value("component"), interval: value("interval"), version: value("version")};
+    if (field.dataset.kind === "builds") {
+      item.out = value("out");
+      item.exec = field.querySelector("[name=exec]").checked;
+      item.systemd = value("systemd");
+      config.builds.push(item);
+    } else {
+      if (value("file") || value("service")) item.compose = {file: value("file"), service: value("service")};
+      config.images.push(item);
+    }
+  }
+  return config;
+}
+
+byId("planTab").onclick = () => showTab("plan");
+byId("permissionsTab").onclick = () => showTab("permissions");
+byId("activityTab").onclick = () => { showTab("activity"); refreshActivity(); };
+byId("plan").oninput = changed;
+byId("selfUpdate").onchange = () => { byId("selfHint").hidden = !byId("selfUpdate").checked; };
+byId("newBuild").onclick = () => addTarget("builds");
+byId("newImage").onclick = () => addTarget("images");
+byId("importClients").onclick = byId("importPlan").onclick = () => {
+  if (canDiscard()) byId("yamlFile").click();
+};
+byId("yamlFile").onchange = event => {
+  const file = event.target.files[0];
+  event.target.value = "";
+  if (!file) return;
+  const question = selected ? "Sostituire il piano di " + selected + " con " + file.name + "?" :
+    "Importare i permessi da " + file.name + " in SQLite?";
+  if (confirm(question)) request({name: selected}, file);
+};
