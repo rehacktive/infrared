@@ -24,8 +24,14 @@ echo 'demo' > /tmp/infrared-demo.txt
 
 Open [the console](http://127.0.0.1:8080/admin/) and sign in with the admin token.
 
-1. Click **Nuovo client**, choose a name and allow read access to `demo`.
+1. Click **Nuovo client**, choose a name such as `vps-milano` and allow read access to `demo`.
+
+   ![New client vps-milano with read access to the demo build and write access unchecked](docs/screenshots/permissions.png)
+
 2. Under **Piano agente**, click **Build**, select `demo` and set the destination to `/tmp/infrared-installed.txt`.
+
+   ![Agent plan for demo with the destination file and the default five-minute interval](docs/screenshots/agent-plan.png)
+
 3. Click **Crea client**. Copy the client token while it is visible.
 4. In a second terminal replace `<client-token>` with the client token.
 
@@ -95,6 +101,8 @@ Docker image. Failed downloads preserve the previous version. A failed systemd
 restart or Compose recreation shows the installed version alongside the activation
 error. The history retains the last 20 failures per client, even after recovery.
 
+![Client status for vps-milano showing the last contact, installed build and Docker image, and a previous Compose error](docs/screenshots/status.png)
+
 Upgrade and restart both the server and agents. SQLite adds the tables on startup.
 Older clients update last contact but cannot report versions or errors. If a
 report cannot reach the server, check the local logs. Revoking a client also
@@ -112,6 +120,8 @@ defaults to the current plan.
   select the latest release. Scheduled checks continue to verify that version.
 - To resume automatic upgrades, select **Segui l’ultima versione** and click
   **Salva e aggiorna**.
+
+![Rollback confirmation for api-linux on vps-milano from 2.0.0 to 1.0.0, with a restart of api.service](docs/screenshots/rollback.png)
 
 The server saves the plan and the request in one transaction. The selection
 persists even if the immediate request expires or installation fails. The agent
@@ -132,6 +142,8 @@ Search by name, version, Docker tag or SHA-256. Open **Dettagli** to copy the di
 and see which plans request that version. This reflects releases on the server.
 Installed versions on each VPS may differ.
 
+![Release catalog with two versions each of api-linux and web-docker, latest release badges and Install buttons](docs/screenshots/catalog.png)
+
 Use **Carica build** or **Nuova versione** to publish a file. Use
 `infrared push -image` for Docker images. You can download any build or Docker
 archive. The trash button permanently removes only the confirmed version and
@@ -145,6 +157,9 @@ before deleting it.
 2. Select one or more clients. You can filter by name and select all visible
    clients. Each client needs read access and a matching build or image in
    **Piano agente**. Its own destination and restart settings are preserved.
+
+   ![vps-milano and vps-roma selected for rollback to api-linux 1.0.0. The CI client lacks read access.](docs/screenshots/install.png)
+
 3. Click **Rivedi selezione**, check the rollbacks and confirm with **Installa su N client**.
 
 The server pins the version and queues all requests in one transaction.
