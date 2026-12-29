@@ -30,6 +30,7 @@ type release struct {
 	SHA256  string `json:"sha256"`
 	Image   string `json:"image,omitempty"`
 	ImageID string `json:"image_id,omitempty"`
+	Secret  bool   `json:"secret,omitempty"`
 }
 
 func (r release) validate() error {
@@ -40,6 +41,9 @@ func (r release) validate() error {
 		return errors.New("dimensione o SHA-256 non validi")
 	}
 	if r.Image != "" {
+		if r.Secret {
+			return errInvalidSecret
+		}
 		if !taggedImage(r.Image) || !validDigest.MatchString(strings.TrimPrefix(r.ImageID, "sha256:")) || !strings.HasPrefix(r.ImageID, "sha256:") {
 			return errors.New("immagine o ID Docker non valido")
 		}
@@ -67,14 +71,26 @@ func (s store) path(name, version string) string {
 	return filepath.Join(string(s), name, version)
 }
 
+// Writers such as docker save produce ordinary artifacts. Secrets require a
+// pre-encrypted source reader, checked by publishFile before any staging.
+func (s store) publish(r release, write func(io.Writer) error) (release, error) {
+	if r.Secret {
+		return r, errInvalidSecret
+	}
+	return s.stageRelease(r, write)
+}
+
 // The server sees a release only after both files are complete. A second
 // publisher cannot rename a directory over an existing non-empty release.
-func (s store) publish(r release, write func(io.Writer) error) (release, error) {
+func (s store) stageRelease(r release, write func(io.Writer) error) (release, error) {
 	if !validName.MatchString(r.Name) || !validVersion.MatchString(r.Version) {
 		return r, errors.New("nome o versione non validi, usa nome@1.2.3")
 	}
 	dest := s.path(r.Name, r.Version)
 	if err := os.MkdirAll(filepath.Dir(dest), 0750); err != nil {
+		return r, err
+	}
+	if err := checkSecretType(filepath.Dir(dest), r.Secret); err != nil && !os.IsNotExist(err) {
 		return r, err
 	}
 	if _, err := os.Stat(dest); err == nil {
@@ -87,7 +103,7 @@ func (s store) publish(r release, write func(io.Writer) error) (release, error) 
 		return r, err
 	}
 	defer os.RemoveAll(stage)
-	f, err := os.Create(filepath.Join(stage, "blob"))
+	f, err := os.OpenFile(filepath.Join(stage, "blob"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return r, err
 	}
@@ -118,6 +134,9 @@ func (s store) publish(r release, write func(io.Writer) error) (release, error) 
 		return r, err
 	}
 	if err := os.WriteFile(filepath.Join(stage, "release.json"), data, 0640); err != nil {
+		return r, err
+	}
+	if err := lockSecretType(filepath.Dir(dest), stage, r.Secret); err != nil {
 		return r, err
 	}
 	if err := os.Rename(stage, dest); err != nil {

@@ -116,6 +116,8 @@ func (s store) adminHandler(p accessPolicy) http.Handler {
 					kind := "Build"
 					if release.Image != "" {
 						kind = "Docker"
+					} else if release.Secret {
+						kind = "Secret"
 					}
 					state.Catalog[release.Name] = kind
 				}

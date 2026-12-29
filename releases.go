@@ -125,7 +125,6 @@ func (s store) releaseRoutes(mux *http.ServeMux, p accessPolicy) {
 			http.Error(w, "La build supera il limite del server.", http.StatusRequestEntityTooLarge)
 			return
 		}
-		// Browser uploads are builds only. Hash the stream while writing it.
 		s.saveUpload(w, r, "admin", p.maxBytes, release{Name: name, Version: version})
 	})
 	mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
@@ -147,6 +146,8 @@ func (s store) releaseRoutes(mux *http.ServeMux, p accessPolicy) {
 		filename := item.Name + "-" + item.Version
 		if item.Image != "" {
 			filename += ".tar"
+		} else if item.Secret {
+			filename += ".age"
 		}
 		w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
 		w.Header().Set("Content-Type", "application/octet-stream")

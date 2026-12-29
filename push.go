@@ -39,6 +39,9 @@ func (c *client) push(ctx context.Context, s store, r release) error {
 	req.Header.Set("Expect", "100-continue")
 	req.Header.Set("Content-Type", "application/octet-stream")
 	req.Header.Set("X-Infrared-SHA256", r.SHA256)
+	if r.Secret {
+		req.Header.Set("X-Infrared-Type", "secret")
+	}
 	if r.Image != "" {
 		req.Header.Set("X-Infrared-Image", r.Image)
 		req.Header.Set("X-Infrared-Image-ID", r.ImageID)
@@ -83,17 +86,25 @@ func (s store) receive(w http.ResponseWriter, req *http.Request, publisher strin
 }
 
 func (s store) saveUpload(w http.ResponseWriter, req *http.Request, publisher string, limit int64, r release) {
+	switch req.Header.Get("X-Infrared-Type") {
+	case "", "file":
+	case "secret":
+		r.Secret = true
+	default:
+		http.Error(w, "Tipo di file non valido.", http.StatusBadRequest)
+		return
+	}
 	body := http.MaxBytesReader(w, req.Body, limit)
-	saved, err := s.publish(r, func(w io.Writer) error {
-		if n, err := io.Copy(w, body); err != nil {
-			return err
-		} else if n != req.ContentLength {
+	saved, err := s.publishFile(r, body, func(n int64) error {
+		if n != req.ContentLength {
 			return io.ErrUnexpectedEOF
 		}
 		return req.Context().Err()
 	})
 	if err != nil {
 		switch {
+		case errors.Is(err, errInvalidSecret), errors.Is(err, errSecretType):
+			http.Error(w, err.Error(), http.StatusBadRequest)
 		case errors.Is(err, errPublished):
 			http.Error(w, errPublished.Error(), http.StatusConflict)
 		case errors.Is(err, errContentMismatch), errors.Is(err, io.ErrUnexpectedEOF):

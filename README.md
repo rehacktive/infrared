@@ -2,8 +2,8 @@
 
 [Italiano](README_IT.md)
 
-Infrared distributes builds and Docker images to Linux and macOS machines with one
-Go binary. The web console and agents use the server API. SQLite stores clients,
+Infrared distributes builds, configuration files, encrypted secrets and Docker
+images to Linux and macOS machines with one Go binary. The web console and agents use the server API. SQLite stores clients,
 token hashes, permissions and deployment plans. Release files stay in the directory
 selected with `-data`.
 
@@ -28,9 +28,9 @@ The browser remembers your choice. The screenshots use sample data.
 
 1. Click **New client**, choose a name such as `vps-milano` and allow read access to `demo`.
 
-   ![New client vps-milano with read access to the demo build and write access unchecked](docs/screenshots/en/permissions.png)
+   ![New client vps-milano with read access to the demo file and write access unchecked](docs/screenshots/en/permissions.png)
 
-2. Under **Agent plan**, click **Build**, select `demo` and set the destination to `/tmp/infrared-installed.txt`.
+2. Under **Agent plan**, click **File**, select `demo` and set the destination to `/tmp/infrared-installed.txt`.
 
    ![Agent plan for demo with the destination file and the default five-minute interval](docs/screenshots/en/agent-plan.png)
 
@@ -75,7 +75,7 @@ infrared serve -web -data /srv/infrared -listen :8443 -cert /etc/infrared/fullch
   before the first release. Each client needs at least one grant. Write allows new
   releases. Read grants catalog and download access. A CI client can have write
   access only and an empty plan.
-- **Agent plan** selects the builds and images to track from readable components.
+- **Agent plan** selects the files and images to track from readable components.
   Use absolute paths on the VPS. Leave the version blank for the latest release,
   or choose a suggested release or type `X.Y.Z` to pin it. Each component can override the default
   five-minute interval and request a restart.
@@ -110,7 +110,7 @@ Older clients update last contact but cannot report versions or errors. If a
 report cannot reach the server, check the local logs. Revoking a client also
 removes its history.
 
-### Update or roll back a single build or image
+### Update or roll back a single file or image
 
 In **Clients → Status**, click **Update now** on the component row.
 **Version to install** lists compatible releases on the server and
@@ -127,7 +127,7 @@ defaults to the current plan.
 
 The server saves the plan and the request in one transaction. The selection
 persists even if the immediate request expires or installation fails. The agent
-follows the component's systemd or Docker Compose rules. Rolling back a build
+follows the component's systemd or Docker Compose rules. Rolling back a file
 or image leaves application data unchanged.
 
 The row shows progress and the result. Duplicate requests are combined.
@@ -144,20 +144,77 @@ Search by name, version, Docker tag or SHA-256. Open **Details** to copy the dig
 and see which plans request that version. This reflects releases on the server.
 Installed versions on each VPS may differ.
 
-![Release catalog with two versions each of api-linux and web-docker, latest release badges and Install buttons](docs/screenshots/en/catalog.png)
+![Release catalog with the api-linux file, web-docker image and api-prod-token Secret](docs/screenshots/en/catalog.png)
 
-Use **Upload build** or **New version** to publish a file. Use
-`infrared push -image` for Docker images. You can download any build or Docker
+Use **Upload file** or **New version** to publish a file. Use
+`infrared push -image` for Docker images. You can download any file or Docker
 archive. The trash button permanently removes only the confirmed version and
 leaves plans unchanged. Check pinned plans before deleting. Removing the latest
 release may roll agents back to the previous version. To keep a copy, download it
 before deleting it.
 
+### Configuration files and Secrets
+
+Upgrade the server and agents before using **Secret**. Choose the type on the
+first upload. Ordinary files can contain plaintext and default to mode `0644`.
+Use HTTPS for remote transfers.
+
+For a configuration file such as `app.yaml`, choose **Upload file → File** and
+name the component `api-config`. Grant the client read access, then select
+**Agent plan → File**. Set the destination to `/etc/api/app.yaml` and leave
+**Executable** unchecked. To restart the service after a change, enter
+`api.service` in the systemd field.
+
+For tokens, API keys or configuration files containing credentials, choose
+**Secret**. Encrypt the file locally with [age](https://github.com/FiloSottile/age)
+before publishing. On each target VPS, generate a separate identity in a private
+directory and give the publisher the public key printed by the command. Verify
+the public key with the VPS operator.
+
+```sh
+umask 077
+age-keygen -o vps.key
+```
+
+On the publishing machine, set `VPS_RECIPIENT` to that public key. Use a separate
+`-r` argument for each additional recipient. With write access to `api-prod-token`,
+run the following commands.
+
+```sh
+age -r "$VPS_RECIPIENT" -o token.age token.txt
+infrared push -secret token.age api-prod-token@1.0.0
+```
+
+Alternatively, upload `token.age` in **Files and versions → Upload file → Secret**
+or run `infrared publish -data /srv/infrared -secret token.age api-prod-token@1.0.0`
+on the server. Both upload APIs accept `X-Infrared-Type: secret`. The catalog
+marks these releases with `"secret": true`. Reserve a separate component name
+for each Secret. The type persists even after deleting all its versions.
+
+![Upload dialog with Secret selected and instructions for encrypting an API token](docs/screenshots/en/secret.png)
+
+Grant read access to the target clients. In **Agent plan → Secret**, choose
+`api-prod-token` and set the destination to `/etc/api/token.age`. The agent installs
+the ciphertext with mode `0600`. Run the following command as the file owner to
+pass the token to an application that accepts it on standard input.
+
+```sh
+age -d -i vps.key /etc/api/token.age | my-app --token-stdin
+```
+
+The server checks the binary age header and minimum payload length. Only the
+recipient can verify the integrity of the entire file during decryption. Infrared
+reports installation of the encrypted file. The service must check that decryption
+succeeds before using the token. Keep the private key on the VPS. For rotation,
+issue a fresh token, encrypt it for the current recipients, publish a new version
+and revoke the old token at its provider. Removing read access blocks future
+downloads. Previously downloaded copies remain on the clients.
+
 ### Install a release on multiple clients
 
 1. In **Files and versions**, click **Install** on the desired release row.
 2. Select one or more clients. You can filter by name and select all visible
-   clients. Each client needs read access and a matching build or image in
+   clients. Each client needs read access and a matching file or image in
    **Agent plan**. Its own destination and restart settings are preserved.
 
    ![vps-milano and vps-roma selected for rollback to api-linux 1.0.0. The CI client lacks read access.](docs/screenshots/en/install.png)
@@ -178,7 +235,7 @@ or manual update requests, send
 `If-Match` with the latest quoted `ETag` from `GET /admin/api/clients`.
 To delete a release, send its quoted SHA-256 in `If-Match` instead.
 If the server returns `412`, reload the state before retrying. Configuration
-requests have a 1 MiB body limit. Build uploads use `-max-push-bytes`.
+requests have a 1 MiB body limit. File uploads use `-max-push-bytes`.
 
 | Method and path | Token | Operation |
 |---|---|---|
@@ -193,7 +250,7 @@ requests have a 1 MiB body limit. Build uploads use `-max-push-bytes`.
 | `GET /admin/api/releases` | Admin | List every release and associated plans |
 | `GET /admin/api/releases/{name}/{version}` | Admin | Download a version |
 | `POST /admin/api/releases/{name}/{version}/install` | Admin | Pin the release and request installation on the selected clients |
-| `PUT /admin/api/releases/{name}/{version}` | Admin | Upload a build as the request body |
+| `PUT /admin/api/releases/{name}/{version}` | Admin | Upload a file or encrypted Secret |
 | `DELETE /admin/api/releases/{name}/{version}` | Admin | Delete a version |
 | `GET /v1/config` | Client | Only the plan associated with this token |
 | `GET /v1/releases` | Client | Filtered catalog |
@@ -273,7 +330,7 @@ catalog. Existing versions are immutable (`409 Conflict`). Each upload defaults 
 a 10 GiB limit. Set `-max-push-bytes` on `serve` to change it. If you use a reverse
 proxy, allow `PUT /v1/files/{name}/{version}` and the required upload size.
 
-## Publish and install builds
+## Publish and install files
 
 On the server, publish a single file, such as an executable or an archive.
 

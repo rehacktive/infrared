@@ -129,7 +129,8 @@
           <p id="selfHint" hidden data-i18n="selfHint"></p>
           <div id="targets"></div>
           <div class="bar actions">
-            <button id="newBuild"><svg><use href="#add"/></svg>Build</button>
+            <button id="newBuild" data-title="fileExamples"><svg><use href="#add"/></svg><span data-i18n="file"></span></button>
+            <button id="newSecret" data-title="secretHint"><svg><use href="#add"/></svg><span data-i18n="secret"></span></button>
             <button id="newImage"><svg><use href="#add"/></svg><span data-i18n="dockerImage"></span></button>
             <button id="importPlan" data-i18n="importPlan"></button>
           </div>
@@ -155,7 +156,8 @@
         <div class="search"><svg><use href="#search"/></svg><input id="findFile" type="search" data-aria="searchFiles" data-placeholder="findFile"></div>
         <div class="bar" id="types" role="group" data-aria="fileType">
           <button aria-pressed="true" data-filter="" data-i18n="all"></button>
-          <button aria-pressed="false" data-filter="Build">Build</button>
+          <button aria-pressed="false" data-filter="Build" data-i18n="file" data-title="fileExamples"></button>
+          <button aria-pressed="false" data-filter="Secret" data-i18n="secret"></button>
           <button aria-pressed="false" data-filter="Docker">Docker</button>
         </div>
       </div>
@@ -181,12 +183,20 @@
   </dialog>
   <dialog id="upload" aria-labelledby="uploadTitle">
     <h2 id="uploadTitle" data-i18n="uploadBuild"></h2>
+    <p data-i18n="fileHint"></p>
     <p><span data-i18n="uploadHint"></span> <code>infrared push -image</code>.</p>
     <form id="uploadForm" novalidate>
+      <label><span data-i18n="fileType"></span>
+        <select id="uploadType">
+          <option value="file" data-i18n="file"></option>
+          <option value="secret" data-i18n="secret"></option>
+        </select>
+      </label>
+      <p id="secretHint" hidden data-i18n="secretHint"></p>
       <label><span data-i18n="componentName"></span><input id="buildName" required maxlength="128" data-placeholder="exampleBuild"></label>
       <label><span data-i18n="version"></span><input id="buildVersion" required maxlength="29" placeholder="1.0.0"></label>
-      <label><span data-i18n="buildFile"></span><span class="filePicker">
-        <input type="file" required id="buildFile">
+      <label><span data-i18n="file"></span><span class="filePicker">
+        <input type="file" required id="buildFile" aria-describedby="secretHint">
         <span data-i18n="chooseFile"></span><span id="fileName" data-i18n="noFile"></span>
       </span></label>
       <p class="error" role="alert" id="uploadError"></p>
@@ -240,6 +250,7 @@
         <label class="imageOnly"><span data-i18n="composeFile"></span><input name="file" data-placeholder="optionalFile"></label>
         <label class="imageOnly"><span data-i18n="composeService"></span><input name="service" data-placeholder="optionalService"></label>
       </div>
+      <p class="buildOnly" data-i18n="fileMode"></p>
       <button class="danger"><svg><use href="#trash"/></svg><span data-i18n="removeTarget"></span></button>
     </fieldset>
   </template>

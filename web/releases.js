@@ -76,12 +76,17 @@ function fileAction(icon, text, item, handler) {
   return button;
 }
 
+function fileLabel(item) {
+  return item.image || tr(item.secret ? "secret" : "file");
+}
+
 function renderFiles() {
   const query = byId("findFile").value.trim().toLowerCase();
   const groups = new Map();
   let total = 0, count = 0;
   for (const item of releases) {
-    if (fileType && fileType !== (item.image ? "Docker" : "Build")) continue;
+    const kind = item.secret ? "Secret" : item.image ? "Docker" : "Build";
+    if (fileType && fileType !== kind) continue;
     if (![item.name, item.version, item.image, item.image_id, item.sha256].join(" ").toLowerCase().includes(query)) continue;
     if (!groups.has(item.name)) groups.set(item.name, []);
     groups.get(item.name).push(item);
@@ -113,8 +118,8 @@ function renderFiles() {
       const version = element("div", "", "bar version");
       version.append(element("strong", item.version));
       if (item.latest) version.append(element("small", tr("latest")));
-      const type = element("div", item.image || "Build", item.image ? "imageTag" : "buildTag");
-      type.title = item.image ? tr("dockerImage") : "Build";
+      const type = element("div", fileLabel(item), item.secret ? "secretTag" : item.image ? "imageTag" : "buildTag");
+      type.title = tr(item.secret ? "secretHint" : item.image ? "dockerImage" : "fileExamples");
       const size = element("span", formatSize(item.size), "fileSize");
       const hash = element("code", item.sha256.slice(0, 12) + "…");
       hash.title = "SHA-256 " + item.sha256;
@@ -160,7 +165,7 @@ function showRelease(item, deleting) {
   const list = byId("metadata");
   list.replaceChildren();
   const detail = (label, value) => list.append(element("dt", label), element("dd", value));
-  detail(tr("content"), (item.image ? "Docker · " + item.image : "Build") + " · " + formatSize(item.size));
+  detail(tr("content"), (item.image ? "Docker · " + item.image : fileLabel(item)) + " · " + formatSize(item.size));
   if (!deleting) {
     if (item.image_id) detail(tr("imageID"), item.image_id);
     detail("SHA-256", item.sha256);
@@ -207,7 +212,7 @@ function showRelease(item, deleting) {
 }
 
 async function downloadFile(item, button) {
-  const filename = item.name + "-" + item.version + (item.image ? ".tar" : "");
+  const filename = item.name + "-" + item.version + (item.secret ? ".age" : item.image ? ".tar" : "");
   button.disabled = true;
   try {
     const handle = window.showSaveFilePicker ? await window.showSaveFilePicker({suggestedName: filename}) : null;
@@ -234,11 +239,24 @@ byId("buildFile").onchange = () => {
   byId("fileName").textContent = byId("buildFile").files[0]?.name || tr("noFile");
 };
 
+function updateUploadType() {
+  const existing = releases.find(r => r.name === byId("buildName").value.trim());
+  const type = byId("uploadType");
+  if (existing?.secret) type.value = "secret";
+  type.disabled = Boolean(existing) && type.value === (existing.secret ? "secret" : "file");
+  byId("secretHint").hidden = type.value !== "secret";
+  byId("buildFile").accept = type.value === "secret" ? ".age" : "";
+  byId("uploadError").textContent = "";
+}
+
+byId("uploadType").onchange = byId("buildName").oninput = updateUploadType;
+
 function openUpload(name = "") {
   byId("uploadForm").reset();
   byId("buildFile").onchange();
   byId("buildName").value = name;
-  byId("uploadError").textContent = "";
+  byId("uploadType").value = !name && fileType === "Secret" ? "secret" : "file";
+  updateUploadType();
   byId("upload").showModal();
   byId(name ? "buildVersion" : "buildName").focus();
 }
@@ -256,7 +274,23 @@ byId("uploadForm").onsubmit = async event => {
   byId("publishBuild").textContent = tr("loading");
   byId("uploadForm").inert = true;
   try {
-    await releaseRequest(releaseURL({name, version}), {method: "PUT", body: file});
+    const type = byId("uploadType").value;
+    const known = releases.find(item => item.name === name);
+    if (known && Boolean(known.secret) !== (type === "secret")) {
+      byId("uploadError").textContent = tr("incompatibleType");
+      return;
+    }
+    if (type === "secret") {
+      // Check locally before sending any bytes. The server parses the full header.
+      const intro = "age-encryption.org/v1\n-> ";
+      if (await file.slice(0, intro.length).text() !== intro) {
+        byId("uploadError").textContent = tr("invalidSecret");
+        return;
+      }
+    }
+    await releaseRequest(releaseURL({name, version}), {
+      method: "PUT", body: file, headers: {"X-Infrared-Type": type}
+    });
     byId("upload").close();
     byId("findFile").value = "";
     setType("");

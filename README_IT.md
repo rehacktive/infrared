@@ -2,7 +2,8 @@
 
 [English](README.md)
 
-Infrared distribuisce build e immagini Docker su Linux e macOS con un unico binario Go.
+Infrared distribuisce build, configurazioni, segreti cifrati e immagini Docker
+su Linux e macOS con un unico binario Go.
 La console web e gli agenti usano le API del server. SQLite conserva client, hash
 dei token, permessi e piani operativi. I file delle release restano nella directory
 indicata con `-data`.
@@ -28,11 +29,11 @@ Il browser ricorda la scelta. Le schermate mostrano dati di esempio.
 
 1. Premi **Nuovo client**, scegli un nome come `vps-milano` e abilita la lettura di `demo`.
 
-   ![Nuovo client vps-milano con la sola lettura abilitata per la build demo](docs/screenshots/it/permissions.png)
+   ![Nuovo client vps-milano con la sola lettura abilitata per il file demo](docs/screenshots/it/permissions.png)
 
-2. In **Piano agente**, premi **Build**, scegli `demo` e inserisci `/tmp/infrared-installed.txt` come destinazione.
+2. In **Piano agente**, premi **File**, scegli `demo` e inserisci `/tmp/infrared-installed.txt` come destinazione.
 
-   ![Piano agente della build demo con il file di destinazione e l’intervallo predefinito di cinque minuti](docs/screenshots/it/agent-plan.png)
+   ![Piano agente del componente demo con il file di destinazione e l’intervallo predefinito di cinque minuti](docs/screenshots/it/agent-plan.png)
 
 3. Premi **Crea client**. Copia il token del client, visibile solo in questo momento.
 4. In un secondo terminale sostituisci `<client-token>` con il token del client.
@@ -75,7 +76,7 @@ infrared serve -web -data /srv/infrared -listen :8443 -cert /etc/infrared/fullch
   nome prima della pubblicazione. Serve almeno un permesso. La scrittura consente
   il push di nuove versioni, la lettura abilita catalogo e download. Un client di CI
   può avere solo scrittura e un piano vuoto.
-- **Piano agente** configura le build e le immagini da seguire tra i componenti leggibili.
+- **Piano agente** configura i file e le immagini da seguire tra i componenti leggibili.
   Specifica percorsi assoluti sulla VPS. Lascia vuota la versione per seguire la più
   recente oppure scegli una release suggerita o digita `X.Y.Z` per fissarla.
   Ogni voce può modificare l'intervallo generale di 5 minuti e configurare un riavvio.
@@ -112,7 +113,7 @@ primo avvio. I client precedenti aggiornano l'ultimo contatto ma non inviano
 versioni ed errori. Se un rapporto non raggiunge il server, resta disponibile
 solo il log locale. La revoca elimina anche lo storico del client.
 
-### Aggiornare subito una build o un'immagine e fare rollback
+### Aggiornare subito un file o un'immagine e fare rollback
 
 In **Client → Stato**, premi **Aggiorna ora** sulla riga del componente.
 In **Versione da installare** trovi le release compatibili pubblicate sul server.
@@ -130,7 +131,7 @@ La selezione iniziale rispecchia il piano salvato.
 Il server salva il piano e la richiesta in una transazione. La scelta resta
 valida anche se la richiesta immediata scade o l'installazione fallisce.
 L'agente applica le regole systemd o Docker Compose del componente. Il rollback
-riguarda la build o l'immagine e lascia invariati i dati applicativi.
+riguarda il file o l'immagine e lascia invariati i dati applicativi.
 
 La riga mostra l'avanzamento e l'esito. Le richieste duplicate vengono accorpate.
 Se l'agente è offline, la richiesta resta in coda per 10 minuti. Per riceverla
@@ -147,14 +148,71 @@ dai file filtrati. Cerca per nome, versione, tag Docker o SHA-256. Da **Dettagli
 puoi copiare il digest e vedere quali piani richiedono la versione. Il catalogo
 mostra le release sul server. Lo stato di installazione sulle VPS può differire.
 
-![Catalogo delle versioni di api-linux e web-docker con le ultime release evidenziate e i pulsanti Installa](docs/screenshots/it/catalog.png)
+![Catalogo con il file api-linux, l’immagine web-docker e il Secret api-prod-token](docs/screenshots/it/catalog.png)
 
-Usa **Carica build** o **Nuova versione** per pubblicare un file. Per le immagini
-usa `infrared push -image`. Puoi scaricare ogni build e ogni archivio Docker.
+Usa **Carica file** o **Nuova versione** per pubblicare un file. Per le immagini
+usa `infrared push -image`. Puoi scaricare ogni file e ogni archivio Docker.
 Il cestino elimina definitivamente solo la versione confermata, senza modificare
 i piani. Prima di procedere controlla i piani con versione fissa. Se elimini la
 release più recente, gli agenti che seguono gli aggiornamenti potrebbero tornare
 alla versione precedente. Se vuoi conservare il file, scaricalo prima di eliminarlo.
+
+### Configurazioni e Secret
+
+Aggiorna server e agenti prima di usare **Secret**. Seleziona il tipo alla prima
+pubblicazione. I file ordinari possono contenere testo in chiaro e hanno permessi
+`0644` predefiniti. Usa HTTPS per i trasferimenti remoti.
+
+Per distribuire una configurazione come `app.yaml`, scegli **Carica file → File**
+e chiama il componente `api-config`. Abilita la lettura sul client e seleziona
+**Piano agente → File**. Imposta la destinazione `/etc/api/app.yaml` e lascia
+disattivata l’opzione **Eseguibile**. Per riavviare il servizio dopo ogni modifica,
+inserisci `api.service` nel campo systemd.
+
+Per token, chiavi API o configurazioni che contengono credenziali, scegli
+**Secret**. Cifra il file in locale con [age](https://github.com/FiloSottile/age)
+prima della pubblicazione. Su ogni VPS genera una coppia di chiavi distinta in
+una directory privata. Comunica a chi pubblica la chiave pubblica stampata dal
+comando e verificatela insieme.
+
+```sh
+umask 077
+age-keygen -o vps.key
+```
+
+Sulla macchina di pubblicazione assegna la chiave pubblica a `VPS_RECIPIENT`.
+Aggiungi un’opzione `-r` per ogni altro destinatario. Con il permesso di scrittura
+su `api-prod-token`, esegui i comandi seguenti.
+
+```sh
+age -r "$VPS_RECIPIENT" -o token.age token.txt
+infrared push -secret token.age api-prod-token@1.0.0
+```
+
+Puoi anche caricare `token.age` in **File e versioni → Carica file → Secret**
+oppure eseguire `infrared publish -data /srv/infrared -secret token.age api-prod-token@1.0.0`
+sul server. Entrambe le API di caricamento accettano `X-Infrared-Type: secret`.
+Il catalogo riporta `"secret": true` per queste release. Usa un nome distinto per
+ogni Secret. Il tipo resta vincolato al nome anche dopo aver eliminato tutte le versioni.
+
+![Caricamento di un Secret con le istruzioni per cifrare un token API](docs/screenshots/it/secret.png)
+
+Abilita la lettura sui client destinatari. In **Piano agente → Secret**, scegli
+`api-prod-token` e imposta la destinazione `/etc/api/token.age`. L’agente installa
+il file cifrato con permessi `0600`. Il proprietario del file può passare il token
+a un’applicazione che lo accetta sullo standard input.
+
+```sh
+age -d -i vps.key /etc/api/token.age | my-app --token-stdin
+```
+
+Il server controlla l’intestazione age binaria e la dimensione minima del contenuto.
+Solo il destinatario può verificare l’integrità dell’intero file durante la decifratura.
+Infrared segnala l’installazione del file cifrato. Il servizio deve verificare il
+successo della decifratura prima di usare il token. Custodisci la chiave privata
+sulla VPS. Per la rotazione genera un nuovo token, cifralo per i destinatari attuali,
+pubblica una nuova versione e revoca il vecchio token presso il fornitore. La revoca
+della lettura blocca i download futuri. Le copie già scaricate restano sui client.
 
 ### Installare una versione su più client
 
@@ -181,7 +239,7 @@ e piani o richiedere un aggiornamento manuale usa `If-Match` con l'ultimo `ETag`
 completo di virgolette ottenuto da `GET /admin/api/clients`. Per eliminare una
 release usa invece il suo SHA-256 tra virgolette in `If-Match`. Se ricevi `412`,
 ricarica i dati prima di riprovare. Le richieste di configurazione hanno un limite
-di 1 MiB. Le build usano il limite `-max-push-bytes`.
+di 1 MiB. I file usano il limite `-max-push-bytes`.
 
 | Metodo e percorso | Token | Funzione |
 |---|---|---|
@@ -196,7 +254,7 @@ di 1 MiB. Le build usano il limite `-max-push-bytes`.
 | `GET /admin/api/releases` | Amministratore | Tutte le release e i piani associati |
 | `GET /admin/api/releases/{name}/{version}` | Amministratore | Scarica una versione |
 | `POST /admin/api/releases/{name}/{version}/install` | Amministratore | Fissa la release e richiede l'installazione sui client selezionati |
-| `PUT /admin/api/releases/{name}/{version}` | Amministratore | Carica una build nel corpo della richiesta |
+| `PUT /admin/api/releases/{name}/{version}` | Amministratore | Carica un file o un Secret cifrato |
 | `DELETE /admin/api/releases/{name}/{version}` | Amministratore | Elimina una versione |
 | `GET /v1/config` | Client | Solo il piano associato al token |
 | `GET /v1/releases` | Client | Catalogo filtrato |
@@ -274,7 +332,7 @@ Le versioni esistenti sono immutabili (`409 Conflict`). Il limite predefinito è
 10 GiB per invio. Puoi cambiarlo con `-max-push-bytes` su `serve`. Se usi un reverse
 proxy, abilita `PUT /v1/files/{name}/{version}` e adegua il limite di caricamento.
 
-## Build
+## Pubblicare e installare file
 
 Sul server pubblica un singolo file, ad esempio un eseguibile o un archivio.
 

@@ -89,8 +89,11 @@ function addRow(name, client) {
   const badge = document.createElement("small");
   const kind = Object.hasOwn(catalog, name) ? catalog[name] : "";
   badge.className = kind;
-  if (!kind) badge.dataset.i18n = "unpublished";
-  badge.textContent = kind || tr("unpublished");
+  if (kind === "Docker" || kind === "Secret") badge.textContent = kind;
+  else {
+    badge.dataset.i18n = kind ? "file" : "unpublished";
+    badge.textContent = tr(badge.dataset.i18n);
+  }
   label.append(badge);
   for (const permission of ["read", "write"]) {
     const box = document.createElement("input");
@@ -332,8 +335,9 @@ function updateVersionList(field) {
 
 function updateChoices(field, current) {
   const select = field.querySelector("select");
-  const kind = field.dataset.kind === "builds" ? "Build" : "Docker";
-  const names = checked("read").filter(name => !Object.hasOwn(catalog, name) || catalog[name] === kind);
+  const kind = field.dataset.type;
+  const names = checked("read").filter(name => catalog[name] === kind ||
+    (kind !== "Secret" && !Object.hasOwn(catalog, name)));
   if (current && !names.includes(current)) names.unshift(current);
   select.replaceChildren(new Option(tr("selectComponent"), ""));
   select.options[0].dataset.i18n = "selectComponent";
@@ -341,23 +345,32 @@ function updateChoices(field, current) {
   select.value = current;
 }
 
-function addTarget(kind, target) {
+function addTarget(kind, target, type = catalog[target?.name]) {
   const field = byId("target").content.firstElementChild.cloneNode(true);
   field.dataset.kind = kind;
-  if (kind === "images") field.querySelector("legend").dataset.i18n = "dockerImage";
-  else field.querySelector("legend").textContent = "Build";
+  const secret = type === "Secret" && kind === "builds";
+  field.dataset.type = kind === "images" ? "Docker" : secret ? "Secret" : "Build";
+  field.querySelector("legend").dataset.i18n = kind === "images" ? "dockerImage" : secret ? "secret" : "file";
+  if (secret) {
+    field.querySelector("p.buildOnly").dataset.i18n = "secretMode";
+    field.querySelector("[name=out]").placeholder = "/etc/api/token.age";
+  }
   translateUI(field);
   updateChoices(field, target?.name || "");
   const list = document.createElement("datalist");
   list.id = "versions-" + ++versionListID;
   field.append(list);
   field.querySelector("[name=version]").setAttribute("list", list.id);
-  field.querySelector("[name=component]").onchange = () => updateVersionList(field);
-  updateVersionList(field);
+  const component = field.querySelector("[name=component]");
+  component.onchange = () => updateVersionList(field);
   for (const input of field.querySelectorAll("input")) {
-    if (input.type === "checkbox") input.checked = Boolean(target?.exec);
+    if (input.type === "checkbox") {
+      input.checked = !secret && Boolean(target?.exec);
+      input.disabled = secret;
+    }
     else input.value = target?.[input.name] || target?.compose?.[input.name] || "";
   }
+  updateVersionList(field);
   field.querySelector("button").onclick = () => {
     field.remove();
     changed();
@@ -393,6 +406,7 @@ byId("activityTab").onclick = () => { showTab("activity"); refreshActivity(); };
 byId("plan").oninput = changed;
 byId("selfUpdate").onchange = () => { byId("selfHint").hidden = !byId("selfUpdate").checked; };
 byId("newBuild").onclick = () => addTarget("builds");
+byId("newSecret").onclick = () => addTarget("builds", null, "Secret");
 byId("newImage").onclick = () => addTarget("images");
 byId("importClients").onclick = byId("importPlan").onclick = async () => {
   if (await canDiscard()) byId("yamlFile").click();

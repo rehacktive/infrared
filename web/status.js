@@ -12,7 +12,7 @@ const stages = {
   activate: "activate",
   restart: "restart"
 };
-const kinds = {install: "Build", load: "Docker", "self-update": "Infrared"};
+const kinds = {load: "Docker", "self-update": "Infrared"};
 
 function resetActivity() {
   clearTimeout(nextActivity);
@@ -87,7 +87,7 @@ function renderActivity() {
       const row = body.insertRow();
       const title = row.insertCell();
       title.textContent = name;
-      const description = kinds[update?.kind || kind];
+      const description = catalog[name] === "Secret" ? tr("secret") : kinds[update?.kind || kind] || tr("file");
       const target = plan ? (plan.version ? tr("pinned", plan.version) : tr("latestVersion")) : kind === "self-update" && config.self_update ? tr("latestVersion") : "";
       title.append(element("span", description + (target ? " · " + target : " · " + tr("outsidePlan")), "reportSub"));
       const version = row.insertCell();

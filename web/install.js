@@ -58,7 +58,8 @@ async function openInstall(item) {
     clearTimeout(timer);
   };
   byId("installTitle").textContent = tr("installRef", ref);
-  byId("installRelease").textContent = (item.image || "Build") + " · " + formatSize(item.size);
+  const content = fileLabel(item) + " · " + formatSize(item.size);
+  byId("installRelease").textContent = content;
   list.replaceChildren();
   picker.hidden = next.hidden = true;
   summary.textContent = tr("loadingClients");
@@ -111,7 +112,7 @@ async function openInstall(item) {
   };
   function choose() {
     byId("installTitle").textContent = tr("installRef", ref);
-    byId("installRelease").textContent = (item.image || "Build") + " · " + formatSize(item.size);
+    byId("installRelease").textContent = content;
     picker.hidden = next.hidden = !eligible.length;
     for (const t of targets) t.box.hidden = false;
     for (const t of eligible) t.box.disabled = false;
@@ -126,7 +127,7 @@ async function openInstall(item) {
   function review() {
     const chosen = selectedTargets();
     byId("installTitle").textContent = tr("confirmInstall");
-    byId("installRelease").textContent = ref + (item.image ? " · " + item.image : " · Build");
+    byId("installRelease").textContent = ref + " · " + fileLabel(item);
     picker.hidden = true;
     for (const t of targets) {
       t.row.hidden = !t.box.checked;

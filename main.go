@@ -5,7 +5,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"log"
 	"os"
 	"os/signal"
@@ -17,10 +16,10 @@ import (
 	"time"
 )
 
-const usage = `Infrared • distribuzione di build e immagini Docker
+const usage = `Infrared • distribuzione di build, configurazioni, credenziali cifrate e immagini Docker
 
-  infrared publish [-data DIR] (-file FILE | -image REPO:TAG) NOME@X.Y.Z
-  infrared push (-file FILE | -image REPO:TAG) NOME@X.Y.Z
+  infrared publish [-data DIR] (-file FILE | -secret FILE.age | -image REPO:TAG) NOME@X.Y.Z
+  infrared push (-file FILE | -secret FILE.age | -image REPO:TAG) NOME@X.Y.Z
   infrared client-token
   infrared serve [-data DIR] [-listen HOST:PORT] [-cert FILE -key FILE] [-db FILE] [-web | -admin-api] [-max-push-bytes N]
   infrared list
@@ -65,13 +64,20 @@ func run(ctx context.Context, args []string) error {
 			flags.StringVar(&data, "data", "./data", "directory delle release")
 		}
 		file := flags.String("file", "", "file da pubblicare")
+		secret := flags.String("secret", "", "file già cifrato con age in formato binario")
 		image := flags.String("image", "", "immagine Docker locale con tag")
 		if err := flags.Parse(args[1:]); err != nil {
 			return err
 		}
 		name, version, _ := strings.Cut(flags.Arg(0), "@")
+		if *secret != "" {
+			if *file != "" {
+				return errors.New("scegli -secret oppure -file")
+			}
+			*file = *secret
+		}
 		if flags.NArg() != 1 || (*file == "") == (*image == "") || !validName.MatchString(name) || !validVersion.MatchString(version) {
-			return fmt.Errorf("uso: infrared %s (-file FILE | -image REPO:TAG) NOME@X.Y.Z", command)
+			return fmt.Errorf("uso: infrared %s (-file FILE | -secret FILE.age | -image REPO:TAG) NOME@X.Y.Z", command)
 		}
 		var remote *client
 		if command == "push" {
@@ -88,7 +94,7 @@ func run(ctx context.Context, args []string) error {
 			defer os.RemoveAll(data)
 		}
 		s := store(data)
-		r := release{Name: name, Version: version, Image: *image}
+		r := release{Name: name, Version: version, Image: *image, Secret: *secret != ""}
 		var err error
 		if *image != "" {
 			r, err = s.publishImage(ctx, r)
@@ -98,10 +104,7 @@ func run(ctx context.Context, args []string) error {
 				return openErr
 			}
 			defer f.Close()
-			r, err = s.publish(r, func(w io.Writer) error {
-				_, err := io.Copy(w, f)
-				return err
-			})
+			r, err = s.publishFile(r, f, nil)
 		}
 		if err != nil {
 			return err
@@ -255,6 +258,9 @@ func runClient(ctx context.Context, command string, flags *flag.FlagSet, args []
 			kind := r.Image
 			if kind == "" {
 				kind = "file"
+			}
+			if r.Secret {
+				kind = "secret (age)"
 			}
 			fmt.Fprintf(w, "%s\t%s\t%d\t%s\t%s\n", r.Name, r.Version, r.Size, kind, r.SHA256)
 		}
