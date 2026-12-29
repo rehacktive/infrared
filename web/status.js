@@ -4,13 +4,13 @@ let activityData = null;
 let activityRequest = null;
 let nextActivity;
 const stages = {
-  ok: "Verificata",
-  config: "Piano agente",
-  catalog: "Catalogo",
-  resolve: "Ricerca versione",
-  install: "Installazione",
-  activate: "Attivazione",
-  restart: "Riavvio agente"
+  ok: "verified",
+  config: "plan",
+  catalog: "catalog",
+  resolve: "resolve",
+  install: "installStage",
+  activate: "activate",
+  restart: "restart"
 };
 const kinds = {install: "Build", load: "Docker", "self-update": "Infrared"};
 
@@ -25,28 +25,28 @@ function resetActivity() {
 }
 
 function absoluteTime(ms) {
-  return new Date(ms).toLocaleString("it-IT", {dateStyle: "short", timeStyle: "medium"});
+  return new Date(ms).toLocaleString(locale(), {dateStyle: "short", timeStyle: "medium"});
 }
 
 function age(ms) {
   const seconds = Math.max(0, Math.floor((activityData.now - ms) / 1000));
-  if (seconds < 10) return "adesso";
-  if (seconds < 60) return seconds + " s fa";
-  if (seconds < 3600) return Math.floor(seconds / 60) + " min fa";
-  if (seconds < 86400) return Math.floor(seconds / 3600) + " h fa";
-  return Math.floor(seconds / 86400) + " g fa";
+  if (seconds < 10) return tr("now");
+  if (seconds < 60) return tr("secondsAgo", seconds);
+  if (seconds < 3600) return tr("minutesAgo", Math.floor(seconds / 60));
+  if (seconds < 86400) return tr("hoursAgo", Math.floor(seconds / 3600));
+  return tr("daysAgo", Math.floor(seconds / 86400));
 }
 
 function clientPresence(label) {
   const name = label.dataset.client || selected;
   const state = activityData?.clients[name];
   const mode = !activityData ? "loading" : !state?.seen ? "never" : state.online ? "online" : "offline";
-  const text = {loading: "Stato non disponibile", never: "Mai connesso", online: "Online", offline: "Offline"}[mode];
+  const text = {loading: tr("unavailable"), never: tr("never"), online: "Online", offline: "Offline"}[mode];
   label.className = "presence " + mode;
   label.textContent = text + (state?.seen ? " · " + age(state.seen) : "");
-  label.title = state?.seen ? "Ultimo contatto " + absoluteTime(state.seen) : text;
+  label.title = state?.seen ? tr("lastSeen", absoluteTime(state.seen)) : text;
   if (state?.updates?.some(update => update.error)) {
-    label.append(element("span", "Errore", "errorChip"));
+    label.append(element("span", tr("error"), "errorChip"));
   }
 }
 
@@ -56,8 +56,8 @@ function renderActivity() {
   const updates = state?.updates || [];
   const history = state?.errors || [];
   clientPresence(byId("presence"));
-  byId("lastSeen").textContent = state?.seen ? "Ultimo contatto " + absoluteTime(state.seen) :
-    activityData ? "In attesa della prima richiesta autenticata." : "";
+  byId("lastSeen").textContent = state?.seen ? tr("lastSeen", absoluteTime(state.seen)) :
+    activityData ? tr("waitingForClient") : "";
   const installed = byId("installed");
   installed.replaceChildren();
   const errors = byId("errorHistory");
@@ -69,7 +69,7 @@ function renderActivity() {
   for (const item of config.images || []) components.set(item.name, {kind: "load", plan: item});
   for (const item of updates) {
     if (!item.name) {
-      installed.append(element("p", "Piano agente · " + item.error, "error"));
+      installed.append(element("p", tr("plan") + " · " + diagnostic(item.error), "error"));
       continue;
     }
     const row = components.get(item.name) || {kind: item.kind};
@@ -77,68 +77,70 @@ function renderActivity() {
     components.set(item.name, row);
   }
   if (!components.size) {
-    installed.append(element("p", "Nessuna versione segnalata.", "noReports"));
+    installed.append(element("p", tr("noVersions"), "noReports"));
   } else {
     const table = element("table", "", "observations");
     const head = table.createTHead().insertRow();
-    for (const text of ["Componente", "Installata", "Ultimo controllo", "Aggiornamento"]) head.append(element("th", text));
+    for (const text of [tr("component"), tr("installed"), tr("lastCheck"), tr("update")]) head.append(element("th", text));
     const body = table.createTBody();
     for (const [name, {kind, plan, update}] of components) {
       const row = body.insertRow();
       const title = row.insertCell();
       title.textContent = name;
       const description = kinds[update?.kind || kind];
-      const target = plan ? (plan.version ? "Fissa " + plan.version : "Ultima versione") : kind === "self-update" && config.self_update ? "Ultima versione" : "";
-      title.append(element("span", description + (target ? " · " + target : " · Fuori piano"), "reportSub"));
+      const target = plan ? (plan.version ? tr("pinned", plan.version) : tr("latestVersion")) : kind === "self-update" && config.self_update ? tr("latestVersion") : "";
+      title.append(element("span", description + (target ? " · " + target : " · " + tr("outsidePlan")), "reportSub"));
       const version = row.insertCell();
+      version.dataset.label = tr("installed");
       version.textContent = update?.installed || "—";
       if (update?.confirmed) {
         version.append(element("span", absoluteTime(update.confirmed), "reportSub"));
       }
       const result = row.insertCell();
+      result.dataset.label = tr("lastCheck");
       const action = row.insertCell();
       if (plan) {
         const manual = state?.manual?.find(m => m.component === name);
         renderUpdateAction(action, name, plan, manual, kind, update?.installed);
       }
       if (!update) {
-        result.append(element("span", "In attesa", "reportSub"));
+        result.append(element("span", tr("waiting"), "reportSub"));
         continue;
       }
-      const outcome = update.error ? "Errore · " + stages[update.stage] : stages.ok;
+      const outcome = update.error ? tr("error") + " · " + tr(stages[update.stage]) : tr(stages.ok);
       result.append(element("span", outcome, update.error ? "errorChip" : "okChip"));
       result.append(element("span", absoluteTime(update.checked), "reportSub"));
     }
     installed.append(table);
   }
   if (!history.length) {
-    errors.append(element("p", "Nessun errore registrato.", "noReports"));
+    errors.append(element("p", tr("noErrors"), "noReports"));
   }
   for (const event of history) {
     const entry = element("div", "", "errorEntry");
     const title = element("div", "", "bar");
     const component = event.name + (event.version ? "@" + event.version : "");
-    title.append(element("strong", (component ? component + " · " : "") + stages[event.stage]));
+    title.append(element("strong", (component ? component + " · " : "") + tr(stages[event.stage])));
     title.append(element("time", absoluteTime(event.checked)));
-    entry.append(title, element("p", event.error));
+    entry.append(title, element("p", diagnostic(event.error)));
     errors.append(entry);
   }
 }
 
 function manualLabel(manual) {
   const labels = {
-    queued: "In coda", running: "In corso", current: "Già presente",
-    updated: "Aggiornata", failed: "Errore", expired: manual?.started ? "Esito non ricevuto" : "Richiesta scaduta"
+    queued: tr("queued"), running: tr("running"), current: tr("current"),
+    updated: tr("updated"), failed: tr("error"), expired: manual?.started ? tr("noReport") : tr("expired")
   };
-  return (labels[manual?.outcome] || "Richiesta sostituita") + (manual?.version ? " " + manual.version : "");
+  return (labels[manual?.outcome] || tr("replaced")) + (manual?.version ? " " + manual.version : "");
 }
 
 function renderUpdateAction(cell, name, plan, manual, kind, installed) {
   const outcome = manual?.outcome;
   const pending = outcome === "queued" || outcome === "running";
-  const button = element("button", pending ? manualLabel(manual) : "Aggiorna ora", "updateNow");
+  const button = element("button", pending ? manualLabel(manual) : tr("updateNow"), "updateNow");
   button.disabled = pending || dirty;
-  button.title = dirty ? "Salva o annulla le modifiche al piano prima di continuare." : "Aggiorna " + name;
+  button.title = dirty ? tr("saveFirst") : tr("updateName", name);
   button.setAttribute("aria-label", button.textContent + " · " + name);
   button.onclick = () => showManualDialog(selected, name, plan, kind, installed);
   cell.append(button);
@@ -146,7 +148,7 @@ function renderUpdateAction(cell, name, plan, manual, kind, installed) {
     const time = manual.finished || manual.started || manual.requested;
     const text = pending ? age(time) : manualLabel(manual);
     const note = element("span", text, "reportSub");
-    note.title = "Richiesta manuale · " + absoluteTime(time);
+    note.title = tr("manualRequest") + " · " + absoluteTime(time);
     cell.append(note);
   }
 }
@@ -159,16 +161,16 @@ async function showManualDialog(client, component, plan, kind, installed) {
   const cancel = byId("cancelManual");
   const current = plan.version || "";
   const path = "api/clients/" + encodeURIComponent(client) + "/updates/" + encodeURIComponent(component);
-  byId("manualTitle").textContent = "Aggiornare " + component + " su " + client + "?";
-  byId("manualInstalled").textContent = (installed ? "Installata " + installed : "Versione non confermata") +
-    " · " + (current ? "Piano fisso alla " + current : "Il piano segue l’ultima versione");
-  byId("manualEffect").textContent = plan.systemd ? "È configurato il riavvio di " + plan.systemd + "." :
-    plan.compose ? "È configurata la ricreazione del servizio Compose " + plan.compose.service + "." : "";
+  byId("manualTitle").textContent = tr("updateQuestion", component, client);
+  byId("manualInstalled").textContent = (installed ? tr("installed") + " " + installed : tr("unconfirmedVersion")) +
+    " · " + (current ? tr("planPinned", current) : tr("planLatest"));
+  byId("manualEffect").textContent = plan.systemd ? tr("restartHint", plan.systemd) :
+    plan.compose ? tr("recreateHint", plan.compose.service) : "";
   byId("manualError").textContent = message.textContent = byId("manualQueue").textContent = "";
   message.classList.remove("rollback");
-  confirmButton.textContent = "Aggiorna ora";
+  confirmButton.textContent = tr("updateNow");
   confirmButton.disabled = select.disabled = true;
-  select.replaceChildren(new Option("Caricamento versioni…", ""));
+  select.replaceChildren(new Option(tr("loadingVersions"), ""));
   cancel.disabled = false;
   cancel.onclick = () => dialog.close();
   dialog.oncancel = event => { if (cancel.disabled) event.preventDefault(); };
@@ -184,17 +186,17 @@ async function showManualDialog(client, component, plan, kind, installed) {
     const latest = items.find(r => r.latest);
     select.replaceChildren();
     if (!items.length) {
-      select.add(new Option("Nessuna versione disponibile", ""));
-      byId("manualError").textContent = "Pubblica una versione compatibile prima di procedere.";
+      select.add(new Option(tr("noAvailableVersions"), ""));
+      byId("manualError").textContent = tr("publishFirst");
       return;
     }
-    if (latest) select.add(new Option("Segui l’ultima versione · " + latest.version, ""));
+    if (latest) select.add(new Option(tr("followLatest") + " · " + latest.version, ""));
     for (const item of items) {
-      const label = [item.version, item.image, item.version === installed && "Installata", item.latest && "Ultima"];
+      const label = [item.version, item.image, item.version === installed && tr("installed"), item.latest && tr("latest")];
       select.add(new Option(label.filter(Boolean).join(" · "), item.version));
     }
     if (![...select.options].some(o => o.value === current)) {
-      const missing = new Option((current || "Ultima versione") + " · Non disponibile", current);
+      const missing = new Option((current || tr("latestVersion")) + " · " + tr("notAvailable"), current);
       missing.disabled = true;
       select.add(missing, 0);
     }
@@ -206,21 +208,21 @@ async function showManualDialog(client, component, plan, kind, installed) {
       const unavailable = select.selectedOptions[0]?.disabled;
       const rollback = !unavailable && installed && installed.localeCompare(target, "en", {numeric: true}) > 0;
       message.classList.toggle("rollback", Boolean(rollback));
-      message.textContent = unavailable ? "Scegli una versione disponibile." :
-        (rollback ? "Rollback da " + installed + " a " + target + ". " : "") +
-        (version ? "Il piano resterà fisso alla " + version + " fino a una nuova scelta." :
-          "L’agente installerà l’ultima versione disponibile e seguirà le nuove release.");
+      message.textContent = unavailable ? tr("selectAvailable") :
+        (rollback ? tr("rollbackFrom", installed, target) + " " : "") +
+        (version ? tr("pinHint", version) :
+          tr("latestHint"));
       byId("manualQueue").textContent = version === current ?
-        "Se l’agente è offline, la richiesta resterà in coda per 10 minuti." :
-        "Il piano verrà salvato subito. Anche se la richiesta scade dopo 10 minuti, l’agente applicherà il piano alla riconnessione.";
+        tr("queueHint") :
+        tr("savedPlanHint");
       confirmButton.disabled = unavailable;
-      confirmButton.textContent = rollback ? "Conferma rollback" : version !== current ? "Salva e aggiorna" : "Aggiorna ora";
+      confirmButton.textContent = rollback ? tr("confirmRollback") : version !== current ? tr("saveUpdate") : tr("updateNow");
     };
     select.onchange();
   } catch (error) {
     if (select.firstChild === loading) {
-      select.replaceChildren(new Option("Elenco non disponibile", ""));
-      byId("manualError").textContent = error.message;
+      select.replaceChildren(new Option(tr("listUnavailable"), ""));
+      byId("manualError").textContent = diagnostic(error);
     }
     return;
   }
@@ -238,10 +240,10 @@ async function showManualDialog(client, component, plan, kind, installed) {
       plan.version = version;
       cancel.disabled = select.disabled = false;
       dialog.close();
-      if (current !== version) edit(client, false, "Piano aggiornato");
+      if (current !== version) edit(client, false, "planUpdated");
       refreshActivity();
     } catch (error) {
-      byId("manualError").textContent = error.message;
+      byId("manualError").textContent = diagnostic(error);
     } finally {
       confirmButton.disabled = cancel.disabled = select.disabled = false;
     }
@@ -260,7 +262,7 @@ async function refreshActivity() {
     });
     if (response.status === 401) {
       clearSession();
-      byId("authError").textContent = "Accedi di nuovo per continuare.";
+      notifyUI("authError", "signInAgain");
       return;
     }
     if (!response.ok) throw new Error();
@@ -271,7 +273,7 @@ async function refreshActivity() {
   } catch {
     if (controller.signal.aborted) return;
     activityData = null;
-    byId("activityError").textContent = "Impossibile aggiornare lo stato. Riprovo tra 15 secondi.";
+    notifyUI("activityError", "statusFailed");
   }
   byId("list").querySelectorAll("[data-client]").forEach(clientPresence);
   renderActivity();

@@ -63,7 +63,7 @@ func TestAdminClientLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"/admin/", "/admin/admin.js", "/admin/admin.css"} {
+	for _, path := range []string{"/admin/", "/admin/admin.js", "/admin/admin.css", "/admin/i18n.js", "/admin/releases.js", "/admin/status.js", "/admin/install.js"} {
 		w := adminRequest(h, "GET", path, "", "", "")
 		if w.Code != 200 || w.Body.Len() == 0 || w.Header().Get("Content-Security-Policy") == "" {
 			t.Fatalf("asset %s: %d", path, w.Code)

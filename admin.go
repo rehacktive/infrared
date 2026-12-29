@@ -9,7 +9,7 @@ import (
 	"net/http"
 )
 
-//go:embed web/index.html web/admin.css web/admin.js web/releases.js web/status.js web/install.js
+//go:embed web/index.html web/admin.css web/i18n.js web/admin.js web/releases.js web/status.js web/install.js
 var adminAssets embed.FS
 
 type adminChange struct {
@@ -35,6 +35,7 @@ func (s store) adminHandler(p accessPolicy) http.Handler {
 			"/admin/{$}": "index.html", "/admin/admin.css": "admin.css",
 			"/admin/admin.js": "admin.js", "/admin/releases.js": "releases.js",
 			"/admin/status.js":  "status.js",
+			"/admin/i18n.js":    "i18n.js",
 			"/admin/install.js": "install.js",
 		} {
 			mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {

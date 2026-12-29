@@ -23,16 +23,18 @@ echo 'demo' > /tmp/infrared-demo.txt
 ```
 
 Open [the console](http://127.0.0.1:8080/admin/) and sign in with the admin token.
+Use the language selector at the top right to switch between **English** and **Italiano**.
+The browser remembers your choice. The screenshots use sample data.
 
-1. Click **Nuovo client**, choose a name such as `vps-milano` and allow read access to `demo`.
+1. Click **New client**, choose a name such as `vps-milano` and allow read access to `demo`.
 
-   ![New client vps-milano with read access to the demo build and write access unchecked](docs/screenshots/permissions.png)
+   ![New client vps-milano with read access to the demo build and write access unchecked](docs/screenshots/en/permissions.png)
 
-2. Under **Piano agente**, click **Build**, select `demo` and set the destination to `/tmp/infrared-installed.txt`.
+2. Under **Agent plan**, click **Build**, select `demo` and set the destination to `/tmp/infrared-installed.txt`.
 
-   ![Agent plan for demo with the destination file and the default five-minute interval](docs/screenshots/agent-plan.png)
+   ![Agent plan for demo with the destination file and the default five-minute interval](docs/screenshots/en/agent-plan.png)
 
-3. Click **Crea client**. Copy the client token while it is visible.
+3. Click **Create client**. Copy the client token while it is visible.
 4. In a second terminal replace `<client-token>` with the client token.
 
 ```sh
@@ -69,16 +71,16 @@ infrared serve -web -data /srv/infrared -listen :8443 -cert /etc/infrared/fullch
 
 ## Permissions and deployment plans
 
-- **Permessi** grants independent read and write access by component name, even
+- The **Permissions** tab grants independent read and write access by component name, even
   before the first release. Each client needs at least one grant. Write allows new
   releases. Read grants catalog and download access. A CI client can have write
   access only and an empty plan.
-- **Piano agente** selects the builds and images to track from readable components.
+- **Agent plan** selects the builds and images to track from readable components.
   Use absolute paths on the VPS. Leave the version blank for the latest release,
   or choose a suggested release or type `X.Y.Z` to pin it. Each component can override the default
   five-minute interval and request a restart.
-- **Salva modifiche** saves the changes in one transaction. Permissions take effect on
-  the next request. **Revoca** removes a client. **Rigenera token** invalidates
+- **Save changes** saves the changes in one transaction. Permissions take effect on
+  the next request. **Revoke** removes a client. **Rotate token** invalidates
   the previous token. Update the environment on the VPS and restart its agent.
 - Set `INFRARED_URL=https://infrared.example.org:8443` and `INFRARED_TOKEN`
   on each VPS and run `infrared agent`. The agent fetches its plan on startup and
@@ -90,18 +92,18 @@ infrared serve -web -data /srv/infrared -listen :8443 -cert /etc/infrared/fullch
 
 ## Client status
 
-Select a client and open **Stato**. The console refreshes every 15 seconds
+Select a client and open **Status**. The console refreshes every 15 seconds
 without changing unsaved edits. Last contact is the server time of the latest
 authenticated request, including one-off commands and CI. A client is **Online**
 for three polling intervals after contact, with a minimum of 90 seconds, then
-**Offline**. **Mai connesso** means no requests have been recorded for that client.
+**Offline**. **Never connected** means no requests have been recorded for that client.
 
-**Installata** shows the last version confirmed by checking the local file or
+**Installed** shows the last version confirmed by checking the local file or
 Docker image. Failed downloads preserve the previous version. A failed systemd
 restart or Compose recreation shows the installed version alongside the activation
 error. The history retains the last 20 failures per client, even after recovery.
 
-![Client status for vps-milano showing the last contact, installed build and Docker image, and a previous Compose error](docs/screenshots/status.png)
+![Client status for vps-milano showing the last contact, installed build and Docker image, and a previous Compose error](docs/screenshots/en/status.png)
 
 Upgrade and restart both the server and agents. SQLite adds the tables on startup.
 Older clients update last contact but cannot report versions or errors. If a
@@ -110,18 +112,18 @@ removes its history.
 
 ### Update or roll back a single build or image
 
-In **Client → Stato**, click **Aggiorna ora** on the component row.
-**Versione da installare** lists compatible releases on the server and
+In **Clients → Status**, click **Update now** on the component row.
+**Version to install** lists compatible releases on the server and
 defaults to the current plan.
 
 - To roll back from `2.0.0` to `1.0.0`, select `1.0.0`, verify the client
-  and versions, then click **Conferma rollback**.
+  and versions, then click **Confirm rollback**.
 - Selecting a numbered version pins that component on that client, even if you
   select the latest release. Scheduled checks continue to verify that version.
-- To resume automatic upgrades, select **Segui l’ultima versione** and click
-  **Salva e aggiorna**.
+- To resume automatic upgrades, select **Follow the latest version** and click
+  **Save and update**.
 
-![Rollback confirmation for api-linux on vps-milano from 2.0.0 to 1.0.0, with a restart of api.service](docs/screenshots/rollback.png)
+![Rollback confirmation for api-linux on vps-milano from 2.0.0 to 1.0.0, with a restart of api.service](docs/screenshots/en/rollback.png)
 
 The server saves the plan and the request in one transaction. The selection
 persists even if the immediate request expires or installation fails. The agent
@@ -136,15 +138,15 @@ no inbound ports. If you use a reverse proxy, set its read timeout above 25 seco
 
 ## Files and versions
 
-After signing in, open **File e versioni** next to **Client**. The catalog groups
+After signing in, open **Files and versions** next to **Clients**. The catalog groups
 versions by component, marks the latest and sums the sizes of matching files.
-Search by name, version, Docker tag or SHA-256. Open **Dettagli** to copy the digest
+Search by name, version, Docker tag or SHA-256. Open **Details** to copy the digest
 and see which plans request that version. This reflects releases on the server.
 Installed versions on each VPS may differ.
 
-![Release catalog with two versions each of api-linux and web-docker, latest release badges and Install buttons](docs/screenshots/catalog.png)
+![Release catalog with two versions each of api-linux and web-docker, latest release badges and Install buttons](docs/screenshots/en/catalog.png)
 
-Use **Carica build** or **Nuova versione** to publish a file. Use
+Use **Upload build** or **New version** to publish a file. Use
 `infrared push -image` for Docker images. You can download any build or Docker
 archive. The trash button permanently removes only the confirmed version and
 leaves plans unchanged. Check pinned plans before deleting. Removing the latest
@@ -153,20 +155,20 @@ before deleting it.
 
 ### Install a release on multiple clients
 
-1. In **File e versioni**, click **Installa** on the desired release row.
+1. In **Files and versions**, click **Install** on the desired release row.
 2. Select one or more clients. You can filter by name and select all visible
    clients. Each client needs read access and a matching build or image in
-   **Piano agente**. Its own destination and restart settings are preserved.
+   **Agent plan**. Its own destination and restart settings are preserved.
 
-   ![vps-milano and vps-roma selected for rollback to api-linux 1.0.0. The CI client lacks read access.](docs/screenshots/install.png)
+   ![vps-milano and vps-roma selected for rollback to api-linux 1.0.0. The CI client lacks read access.](docs/screenshots/en/install.png)
 
-3. Click **Rivedi selezione**, check the rollbacks and confirm with **Installa su N client**.
+3. Click **Review selection**, check the rollbacks and confirm with **Install on N clients**.
 
 The server pins the version and queues all requests in one transaction.
 If any target is invalid, all plans remain unchanged. Connected agents work in
 parallel and each installation succeeds or fails independently. Offline agents
 apply the saved plan when they reconnect. Track results in the dialog or in
-**Client → Stato**. Select **Segui l’ultima versione** on an individual client
+**Clients → Status**. Select **Follow the latest version** on an individual client
 to resume automatic upgrades.
 
 ## API
@@ -243,11 +245,11 @@ downloads `404`.
 The `serve -clients`, `-readers`, `-publishers` and `agent -config` flags and the
 server's shared token have been retired. YAML files are only used for import.
 
-1. Start the server with `-web`. With no clients configured, choose **Importa clients.yaml**
+1. Start the server with `-web`. With no clients configured, choose **Import clients.yaml**
    and select a [unified permissions file](clients.example.yaml). Existing hashes remain
    valid. For the two older files, first convert `components` to `read` or `write` and
    ensure names and tokens are distinct. If you shared one token, create a client per VPS.
-2. Select **Piano agente → Importa client.yaml** for each VPS. Upload its
+2. Select **Agent plan → Import client.yaml** for each VPS. Upload its
    [legacy plan](client.example.yaml) using absolute paths. Import replaces the plan
    after confirmation and ignores the `server` field. Both import APIs take raw YAML
    in the request body.
@@ -377,7 +379,7 @@ Publish a binary for each target platform on the server.
 infrared publish -data /srv/infrared -file ./infrared-linux-amd64 infrared-linux-amd64@1.1.0
 ```
 
-Enable **Aggiorna Infrared** in the plan and grant read access to the matching binary. After replacing
+Enable **Update Infrared** in the plan and grant read access to the matching binary. After replacing
 its binary, the agent waits for active jobs to finish and restarts with the same
 arguments. With `-once`, it exits after installation. To update the client manually,
 run `infrared self-update`.

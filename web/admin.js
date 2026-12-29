@@ -9,13 +9,31 @@ let dirty = false, busy = false;
 
 byId("host").textContent = location.host;
 
+// Refresh generated labels without rebuilding the form or discarding edits.
+function refreshLanguage() {
+  if (!byId("library").hidden) renderFiles();
+  if (byId("dashboard").hidden) return;
+  clientList();
+  if (!byId("identity").hidden) {
+    byId("title").textContent = tr("newClient");
+    byId("save").textContent = tr("createClient");
+  }
+  for (const box of byId("rows").querySelectorAll("input")) {
+    box.setAttribute("aria-label", tr(box.name) + " " + box.value);
+  }
+  for (const field of byId("targets").children) updateVersionList(field);
+  renderActivity();
+}
+
 function clearSession() {
+  notices.clear();
   resetActivity();
   resetLibrary();
   admin = revision = selected = "";
   clients = catalog = {};
   planReleases = [];
   dirty = false;
+  byId("confirmation").close("cancel");
   byId("secret").close();
   byId("token").value = "";
   byId("password").value = "";
@@ -44,7 +62,7 @@ function clientList() {
     const label = document.createElement("span");
     label.textContent = name;
     const detail = document.createElement("small");
-    detail.textContent = "Lettura " + (client.read?.length || 0) + "  ·  Scrittura " + (client.write?.length || 0);
+    detail.textContent = tr("accessCounts", client.read?.length || 0, client.write?.length || 0);
     label.append(detail);
     const presence = document.createElement("small");
     presence.dataset.client = name;
@@ -52,14 +70,14 @@ function clientList() {
     clientPresence(presence);
     button.append(label);
     button.setAttribute("aria-current", name === selected);
-    button.onclick = () => {
-      if (name !== selected && canDiscard()) edit(name);
+    button.onclick = async () => {
+      if (name !== selected && await canDiscard()) edit(name);
     };
     list.append(button);
   }
   if (!list.childElementCount) {
     const message = document.createElement("p");
-    message.textContent = names.length ? "Nessun risultato" : "Nessun client";
+    message.textContent = names.length ? tr("noResults") : tr("noClients");
     list.append(message);
   }
 }
@@ -71,7 +89,8 @@ function addRow(name, client) {
   const badge = document.createElement("small");
   const kind = Object.hasOwn(catalog, name) ? catalog[name] : "";
   badge.className = kind;
-  badge.textContent = kind || "Non pubblicato";
+  if (!kind) badge.dataset.i18n = "unpublished";
+  badge.textContent = kind || tr("unpublished");
   label.append(badge);
   for (const permission of ["read", "write"]) {
     const box = document.createElement("input");
@@ -79,7 +98,7 @@ function addRow(name, client) {
     box.name = permission;
     box.value = name;
     box.checked = client[permission]?.includes(name) || false;
-    box.setAttribute("aria-label", (permission === "read" ? "Lettura " : "Scrittura ") + name);
+    box.setAttribute("aria-label", tr(permission) + " " + name);
     box.onchange = changed;
     row.insertCell().append(box);
   }
@@ -94,14 +113,14 @@ function edit(name, creating = false, message = "") {
   byId("error").textContent = "";
   byId("empty").hidden = Boolean(name || creating);
   byId("editor").hidden = !byId("empty").hidden;
-  byId("title").textContent = creating ? "Nuovo client" : name;
+  byId("title").textContent = creating ? tr("newClient") : name;
   byId("name").value = "";
   byId("component").value = "";
   byId("identity").hidden = !creating;
   byId("revoke").hidden = byId("rotate").hidden = creating;
-  byId("save").textContent = creating ? "Crea client" : "Salva modifiche";
+  byId("save").textContent = creating ? tr("createClient") : tr("save");
   byId("save").disabled = byId("cancel").disabled = !creating;
-  byId("status").textContent = message;
+  notifyUI("status", message);
   byId("rows").replaceChildren();
   byId("targets").replaceChildren();
   byId("importPlan").hidden = creating;
@@ -115,7 +134,7 @@ function edit(name, creating = false, message = "") {
     }
   }
   for (const component of [...components].sort()) addRow(component, client);
-  if (!components.size) byId("status").textContent = "Aggiungi il primo componente per nome.";
+  if (!components.size) notifyUI("status", "firstComponent");
   const config = client.config || {};
   byId("interval").value = config.interval || "5m";
   byId("selfUpdate").checked = Boolean(config.self_update);
@@ -129,13 +148,24 @@ function edit(name, creating = false, message = "") {
 
 function changed() {
   dirty = true;
-  byId("status").textContent = "Modifiche non salvate";
+  notifyUI("status", "unsaved");
   byId("cancel").disabled = byId("save").disabled = false;
   byId("save").parentElement.hidden = false;
 }
 
+function confirmAction(question, action) {
+  const dialog = byId("confirmation");
+  byId("question").textContent = question;
+  byId("accept").textContent = tr(action);
+  dialog.returnValue = "";
+  dialog.showModal();
+  return new Promise(resolve => {
+    dialog.onclose = () => resolve(dialog.returnValue === "confirm");
+  });
+}
+
 function canDiscard() {
-  return !dirty || confirm("Vuoi scartare le modifiche non salvate?");
+  return !dirty || confirmAction(tr("discard"), "discardChanges");
 }
 
 async function request(change, file) {
@@ -162,7 +192,7 @@ async function request(change, file) {
     const response = await fetch(path, options);
     if (!response.ok) {
       if (response.status === 401) clearSession();
-      throw new Error(await response.text());
+      throw new Error((await response.text()).trim());
     }
     const result = await response.json();
     if (!admin) return;
@@ -175,19 +205,18 @@ async function request(change, file) {
     byId("filter").value = "";
     const name = change?.name || selected;
     const next = Object.hasOwn(clients, name) ? name : Object.keys(clients).sort()[0];
-    edit(next || "", false, change ? "Modifiche salvate" : "");
+    edit(next || "", false, change ? "saved" : "");
     refreshActivity();
     if (result.token) {
-      byId("tokenTitle").textContent = "Token di " + name;
+      byId("tokenTitle").textContent = tr("tokenFor", name);
       byId("token").value = result.token;
-      byId("copy").textContent = "Copia token";
+      byId("copy").textContent = tr("copyToken");
       byId("secret").showModal();
     }
   } catch (error) {
     const login = !byId("login").hidden;
     if (login) admin = "";
-    byId(login ? "authError" : "error").textContent = error instanceof TypeError ?
-      "Connessione interrotta. Ricarica per verificare lo stato." : error.message;
+    notifyUI(login ? "authError" : "error", "diagnostic", error);
   } finally {
     byId("sections").inert = byId("dashboard").inert = byId("auth").inert = byId("logout").disabled = false;
     busy = false;
@@ -197,27 +226,32 @@ async function request(change, file) {
 byId("auth").onsubmit = event => {
   event.preventDefault();
   admin = byId("password").value.trim();
+  if (!admin) {
+    notifyUI("authError", "enterToken");
+    byId("password").focus();
+    return;
+  }
   byId("password").value = "";
   request();
 };
-byId("logout").onclick = () => { if (canDiscard()) clearSession(); };
+byId("logout").onclick = async () => { if (await canDiscard()) clearSession(); };
 byId("filter").oninput = clientList;
-byId("reload").onclick = () => { if (canDiscard()) request(); };
-byId("create").onclick = () => { if (canDiscard()) edit("", true); };
+byId("reload").onclick = async () => { if (await canDiscard()) request(); };
+byId("create").onclick = async () => { if (await canDiscard()) edit("", true); };
 byId("name").oninput = changed;
 byId("cancel").onclick = () => edit(selected || Object.keys(clients).sort()[0] || "");
 byId("addComponent").onsubmit = event => {
   event.preventDefault();
   const name = byId("component").value.trim();
   if (!validName.test(name)) {
-    byId("error").textContent = "Nome componente non valido. Usa lettere, numeri, punti, trattini e underscore, iniziando con una lettera o un numero.";
+    notifyUI("error", "invalidComponent");
     return;
   }
   byId("error").textContent = "";
   const existing = [...document.querySelectorAll("#rows input")].find(input => input.value === name);
   const input = existing || addRow(name, {});
   byId("component").value = "";
-  byId("status").textContent = "Seleziona lettura o scrittura nella riga evidenziata.";
+  notifyUI("status", "selectAccess");
   input.focus();
 };
 
@@ -229,30 +263,30 @@ byId("save").onclick = () => {
   const name = selected || byId("name").value.trim();
   const read = checked("read"), write = checked("write");
   if (!validName.test(name)) {
-    byId("error").textContent = "Inserisci un nome client valido. Usa lettere, numeri, punti, trattini e underscore, iniziando con una lettera o un numero.";
+    notifyUI("error", "invalidClient");
   } else if (!read.length && !write.length) {
-    byId("error").textContent = "Seleziona almeno un permesso. Per rimuovere tutti gli accessi usa Revoca.";
+    notifyUI("error", "needPermission");
   } else {
     request({action: selected ? "update" : "create", name, read, write, config: collectPlan()});
   }
 };
-byId("rotate").onclick = () => {
-  if (canDiscard() && confirm("Rigenerare il token di " + selected + "? Il token attuale smetterà subito di funzionare.")) {
+byId("rotate").onclick = async () => {
+  if (await canDiscard() && await confirmAction(tr("rotateConfirm", selected), "rotate")) {
     request({action: "rotate", name: selected});
   }
 };
-byId("revoke").onclick = () => {
-  if (confirm("Rimuovere " + selected + " e revocare subito tutti i suoi permessi?")) {
+byId("revoke").onclick = async () => {
+  if (await confirmAction(tr("revokeConfirm", selected), "revoke")) {
     request({action: "delete", name: selected});
   }
 };
 byId("copy").onclick = async () => {
   try {
     await navigator.clipboard.writeText(byId("token").value);
-    byId("copy").textContent = "Copiato";
+    byId("copy").textContent = tr("copied");
   } catch {
     byId("token").select();
-    byId("copy").textContent = "Copia manualmente";
+    byId("copy").textContent = tr("copyManually");
   }
 };
 byId("done").onclick = () => byId("secret").close();
@@ -293,7 +327,7 @@ function updateVersionList(field) {
   const image = field.dataset.kind === "images";
   const items = planReleases.filter(r => r.name === name && Boolean(r.image) === image);
   field.querySelector("datalist").replaceChildren(...items.map(r =>
-    new Option([r.image, r.latest && "Ultima"].filter(Boolean).join(" · "), r.version)));
+    new Option([r.image, r.latest && tr("latest")].filter(Boolean).join(" · "), r.version)));
 }
 
 function updateChoices(field, current) {
@@ -301,7 +335,8 @@ function updateChoices(field, current) {
   const kind = field.dataset.kind === "builds" ? "Build" : "Docker";
   const names = checked("read").filter(name => !Object.hasOwn(catalog, name) || catalog[name] === kind);
   if (current && !names.includes(current)) names.unshift(current);
-  select.replaceChildren(new Option("Scegli componente", ""));
+  select.replaceChildren(new Option(tr("selectComponent"), ""));
+  select.options[0].dataset.i18n = "selectComponent";
   for (const name of names) select.add(new Option(name, name));
   select.value = current;
 }
@@ -309,7 +344,9 @@ function updateChoices(field, current) {
 function addTarget(kind, target) {
   const field = byId("target").content.firstElementChild.cloneNode(true);
   field.dataset.kind = kind;
-  field.querySelector("legend").textContent = kind === "builds" ? "Build" : "Immagine Docker";
+  if (kind === "images") field.querySelector("legend").dataset.i18n = "dockerImage";
+  else field.querySelector("legend").textContent = "Build";
+  translateUI(field);
   updateChoices(field, target?.name || "");
   const list = document.createElement("datalist");
   list.id = "versions-" + ++versionListID;
@@ -357,14 +394,14 @@ byId("plan").oninput = changed;
 byId("selfUpdate").onchange = () => { byId("selfHint").hidden = !byId("selfUpdate").checked; };
 byId("newBuild").onclick = () => addTarget("builds");
 byId("newImage").onclick = () => addTarget("images");
-byId("importClients").onclick = byId("importPlan").onclick = () => {
-  if (canDiscard()) byId("yamlFile").click();
+byId("importClients").onclick = byId("importPlan").onclick = async () => {
+  if (await canDiscard()) byId("yamlFile").click();
 };
-byId("yamlFile").onchange = event => {
+byId("yamlFile").onchange = async event => {
   const file = event.target.files[0];
   event.target.value = "";
   if (!file) return;
-  const question = selected ? "Sostituire il piano di " + selected + " con " + file.name + "?" :
-    "Importare i permessi da " + file.name + " in SQLite?";
-  if (confirm(question)) request({name: selected}, file);
+  const question = selected ? tr("replacePlan", selected, file.name) :
+    tr("importAccess", file.name);
+  if (await confirmAction(question, "import")) request({name: selected}, file);
 };

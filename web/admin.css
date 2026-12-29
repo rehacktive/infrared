@@ -36,7 +36,8 @@ header .bar { height: 72px }
 .brand svg { width: 34px; height: 34px; color: #eb3839; stroke: none }
 #host { color: var(--muted); font: 13px ui-monospace, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 #host::before { content: ""; display: inline-block; background: #22a36a; width: 7px; height: 7px; border-radius: 50%; margin: 2px 9px 2px 4px; box-shadow: 0 0 0 4px #e6f7ef }
-#logout { margin-left: 12px; min-height: 34px }
+#language { width: auto; margin: 0; min-height: 34px; padding: 6px 9px; font-size: 13px; font-weight: 550; cursor: pointer }
+#logout { min-height: 34px }
 .icon, .node { display: grid; place-items: center; background: var(--pink); color: var(--red); border-radius: 12px; width: 46px; height: 46px; flex: none }
 .icon svg, .node svg { width: 24px; height: 24px }
 #login { min-height: calc(100dvh - 73px); display: grid; place-items: center; padding: 42px 18px; position: relative; overflow: hidden; background: radial-gradient(#e2dedd 0.8px, transparent 1px) center / 19px 19px, radial-gradient(ellipse at center, #ffdbd6, #fbfafa 66%) }
@@ -110,7 +111,6 @@ dialog .bar { justify-content: flex-end }
   #list { max-height: 164px }
   #list button { padding: 7px 10px }
   #host { font-size: 11px }
-  #logout { margin: 0 }
   .heading { margin: 24px 0 18px }
   h1 { font-size: 26px }
   #auth, dialog { padding: 26px }
@@ -187,8 +187,13 @@ header .brand:has(+ nav:not([hidden])) { margin-right: 28px }
 #releaseDialog .bar, #uploadForm .bar { margin-top: 24px; flex-wrap: wrap }
 #releaseDialog:has(#confirmDelete:not([hidden])) #impact { color: #a71922 }
 #uploadForm label { margin-top: 14px }
-#uploadForm input { margin-top: 5px; font-weight: 400 }
-#uploadForm input[type=file] { padding: 12px; background: #fafbfc; border-style: dashed }
+#uploadForm input:not([type=file]) { margin-top: 5px; font-weight: 400 }
+#question { overflow-wrap: anywhere; margin-bottom: 22px }
+.filePicker { position: relative; display: flex; align-items: center; gap: 12px; margin-top: 5px; padding: 12px; background: #fafbfc; border: 1px dashed #d9dce2; border-radius: 8px }
+.filePicker:focus-within { outline: 3px solid #ed525238; border-color: #ed5252 }
+.filePicker input { position: absolute; inset: 0; height: 100%; margin: 0; opacity: 0; cursor: pointer }
+.filePicker span { white-space: nowrap }
+#fileName { overflow: hidden; text-overflow: ellipsis; font-weight: 400; color: var(--muted) }
 #installDialog { width: min(94%, 610px); max-height: 92dvh; padding: 26px; overflow-wrap: anywhere }
 #installDialog h2 { margin-top: 0 }
 #installDialog > .bar { margin-top: 22px; flex-wrap: wrap }
@@ -208,6 +213,7 @@ header .brand:has(+ nav:not([hidden])) { margin-right: 28px }
 #installSummary { color: inherit; font-weight: 600 }
 #installHint { font-size: 13px }
 @media (max-width: 960px) {
+  #sections:not([hidden]) ~ #host { display: none }
   .releaseRow { grid-template-columns: 1fr 1.4fr 0.8fr auto }
   .releaseRow code { display: none }
 }
@@ -230,7 +236,14 @@ header .brand:has(+ nav:not([hidden])) { margin-right: 28px }
   #library .heading h1 { font-size: 23px }
 }
 @media (max-width: 480px) {
+  #host { display: none }
+  header .bar { gap: 6px }
+  .brand { font-size: 19px; gap: 6px }
+  .brand svg { width: 28px; height: 28px }
   .rowActions { grid-column: 1 / -1; justify-content: flex-start }
+}
+@media (max-width: 370px) {
+  #logout span { display: none }
 }
 
 /* Client activity */
@@ -275,7 +288,6 @@ header .brand:has(+ nav:not([hidden])) { margin-right: 28px }
   .observations tr { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 12px; padding: 14px 0; border-top: 1px solid var(--line) }
   .observations tr td:nth-child(n) { width: auto; border: 0; padding: 0; font-size: 13px }
   .observations td:last-child { grid-column: 2; grid-row: 1 }
-  .observations td:nth-child(2)::before { content: "Installata" }
-  .observations td:nth-child(3)::before { content: "Ultimo controllo" }
+  .observations td[data-label]::before { content: attr(data-label) }
   .observations td::before { display: block; font-size: 12px; color: var(--muted); font-weight: 400; margin-bottom: 4px }
 }

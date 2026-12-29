@@ -14,19 +14,20 @@ function resetLibrary() {
   byId("metadata").replaceChildren();
   byId("upload").close();
   byId("uploadForm").reset();
+  byId("buildFile").onchange();
   byId("releaseDialog").close();
   byId("installDialog").close();
   byId("findFile").value = "";
   setType("");
 }
 
-function fileNotice(text, error = false) {
-  byId("fileStatus").classList.toggle("error", error);
-  byId("fileStatus").textContent = text;
+function fileNotice(key, ...args) {
+  byId("fileStatus").classList.toggle("error", key === "diagnostic");
+  notifyUI("fileStatus", key, ...args);
 }
 
 function reportFailure(error) {
-  if (admin && error.name !== "AbortError") fileNotice(error.message, true);
+  if (admin && error.name !== "AbortError") fileNotice("diagnostic", error);
 }
 
 function releaseURL(item) {
@@ -39,12 +40,12 @@ async function releaseRequest(path, options = {}) {
     headers: {...options.headers, Authorization: "Bearer " + admin}
   });
   if (!response.ok) {
-    const message = await response.text();
+    const message = (await response.text()).trim();
     if (response.status === 401) {
       clearSession();
-      byId("authError").textContent = message;
+      notifyUI("authError", "diagnostic", message);
     }
-    throw new Error(message || "Operazione non riuscita.");
+    throw new Error(message);
   }
   return response;
 }
@@ -55,7 +56,7 @@ function formatSize(bytes) {
     bytes /= 1024;
     index++;
   }
-  return bytes.toLocaleString("it-IT", {maximumFractionDigits: 2}) + " " + ["B", "KiB", "MiB", "GiB", "TiB"][index];
+  return bytes.toLocaleString(locale(), {maximumFractionDigits: 2}) + " " + ["B", "KiB", "MiB", "GiB", "TiB"][index];
 }
 
 function element(tag, text, className = "") {
@@ -87,13 +88,13 @@ function renderFiles() {
     total += item.size;
     count++;
   }
-  byId("totals").textContent = groups.size + (groups.size === 1 ? " componente" : " componenti") +
-    "  ·  " + count + (count === 1 ? " versione" : " versioni") + "  ·  " + formatSize(total);
+  byId("totals").textContent = tr(groups.size === 1 ? "oneComponent" : "manyComponents", groups.size) +
+    "  ·  " + tr(count === 1 ? "oneVersion" : "manyVersions", count) + "  ·  " + formatSize(total);
   const files = byId("files");
   files.replaceChildren();
   if (!count) {
-    files.append(element("p", releases.length ? "Nessun risultato. Prova a cambiare i filtri." :
-      "Nessuna release pubblicata. Carica una build o pubblica un’immagine con Infrared.", "noFiles"));
+    files.append(element("p", releases.length ? tr("changeFilters") :
+      tr("noReleases"), "noFiles"));
   }
   for (const [name, items] of groups) {
     const group = element("section", "", "component");
@@ -102,7 +103,7 @@ function renderFiles() {
     header.innerHTML = '<svg aria-hidden="true"><use href="#' + icon + '"/></svg>';
     header.append(element("h3", name));
     if (!items[0].image) {
-      const add = element("button", "Nuova versione");
+      const add = element("button", tr("newVersion"));
       add.onclick = () => openUpload(name);
       header.append(add);
     }
@@ -111,18 +112,18 @@ function renderFiles() {
       const row = element("div", "", "releaseRow");
       const version = element("div", "", "bar version");
       version.append(element("strong", item.version));
-      if (item.latest) version.append(element("small", "Ultima"));
+      if (item.latest) version.append(element("small", tr("latest")));
       const type = element("div", item.image || "Build", item.image ? "imageTag" : "buildTag");
-      type.title = item.image ? "Immagine Docker" : "Build";
+      type.title = item.image ? tr("dockerImage") : "Build";
       const size = element("span", formatSize(item.size), "fileSize");
       const hash = element("code", item.sha256.slice(0, 12) + "…");
       hash.title = "SHA-256 " + item.sha256;
       const actions = element("div", "", "bar rowActions");
-      const install = fileAction("", "Installa", item, openInstall);
+      const install = fileAction("", tr("install"), item, openInstall);
       install.className = "updateNow";
-      actions.append(install, fileAction("", "Dettagli", item, r => showRelease(r, false)),
-        fileAction("download", "Scarica", item, downloadFile),
-        fileAction("trash", "Elimina", item, r => showRelease(r, true)));
+      actions.append(install, fileAction("", tr("details"), item, r => showRelease(r, false)),
+        fileAction("download", tr("download"), item, downloadFile),
+        fileAction("trash", tr("delete"), item, r => showRelease(r, true)));
       row.append(version, type, size, hash, actions);
       group.append(row);
     }
@@ -136,14 +137,14 @@ function setType(type) {
   renderFiles();
 }
 
-async function loadFiles(message = "") {
+async function loadFiles(message = "", ...args) {
   byId("library").inert = byId("sections").inert = true;
-  fileNotice("Caricamento…");
+  fileNotice("loading");
   try {
     const response = await releaseRequest("api/releases");
     releases = await response.json();
     renderFiles();
-    fileNotice(message);
+    fileNotice(message, ...args);
   } catch (error) {
     releases = [];
     renderFiles();
@@ -155,39 +156,39 @@ async function loadFiles(message = "") {
 
 function showRelease(item, deleting) {
   const ref = item.name + "@" + item.version;
-  byId("releaseTitle").textContent = deleting ? "Eliminare " + ref + "?" : ref;
+  byId("releaseTitle").textContent = deleting ? tr("deleteQuestion", ref) : ref;
   const list = byId("metadata");
   list.replaceChildren();
   const detail = (label, value) => list.append(element("dt", label), element("dd", value));
-  detail("Contenuto", (item.image ? "Docker · " + item.image : "Build") + " · " + formatSize(item.size));
+  detail(tr("content"), (item.image ? "Docker · " + item.image : "Build") + " · " + formatSize(item.size));
   if (!deleting) {
-    if (item.image_id) detail("ID immagine", item.image_id);
+    if (item.image_id) detail(tr("imageID"), item.image_id);
     detail("SHA-256", item.sha256);
     list.lastElementChild.className = "digest";
   }
-  detail("Piani con versione fissa", item.pinned?.join(", ") || "Nessuno");
-  if (item.latest) detail("Piani che seguono l’ultima versione", item.following?.join(", ") || "Nessuno");
+  detail(tr("fixedPlans"), item.pinned?.join(", ") || tr("noPlans"));
+  if (item.latest) detail(tr("followingPlans"), item.following?.join(", ") || tr("noPlans"));
   const next = releases.find(r => r.name === item.name && r.version !== item.version);
-  const warnings = ["Il file verrà eliminato definitivamente dal server."];
-  if (item.pinned?.length) warnings.push("I piani con versione fissa non potranno più scaricarla.");
-  if (item.latest) warnings.push(next ? "La versione " + next.version + " diventerà l’ultima disponibile. Gli agenti che la seguono potrebbero tornare a quella versione." :
-    "Non rimarranno versioni disponibili per questo componente.");
-  warnings.push("I piani resteranno invariati.");
-  byId("impact").textContent = deleting ? warnings.join(" ") : "I piani indicano la configurazione richiesta. Le versioni installate sulle VPS potrebbero differire.";
-  byId("dismissRelease").textContent = deleting ? "Annulla" : "Chiudi";
+  const warnings = [tr("permanent")];
+  if (item.pinned?.length) warnings.push(tr("cannotDownload"));
+  if (item.latest) warnings.push(next ? tr("newLatest", next.version) :
+    tr("lastRelease"));
+  warnings.push(tr("plansUnchanged"));
+  byId("impact").textContent = deleting ? warnings.join(" ") : tr("planInfo");
+  byId("dismissRelease").textContent = deleting ? tr("cancel") : tr("close");
   byId("confirmDelete").hidden = !deleting;
   byId("copyDigest").hidden = deleting;
-  byId("copyDigest").textContent = "Copia SHA-256";
+  byId("copyDigest").textContent = tr("copyDigest");
   byId("copyDigest").onclick = async () => {
     try {
       await navigator.clipboard.writeText(item.sha256);
-      byId("copyDigest").textContent = "Copiato";
+      byId("copyDigest").textContent = tr("copied");
     } catch {
       const range = document.createRange();
       range.selectNodeContents(list.querySelector("dd.digest"));
       getSelection().removeAllRanges();
       getSelection().addRange(range);
-      byId("copyDigest").textContent = "Copia manualmente";
+      byId("copyDigest").textContent = tr("copyManually");
     }
   };
   byId("confirmDelete").onclick = async () => {
@@ -195,7 +196,7 @@ function showRelease(item, deleting) {
     byId("library").inert = byId("sections").inert = true;
     try {
       await releaseRequest(releaseURL(item), {method: "DELETE", headers: {"If-Match": '"' + item.sha256 + '"'}});
-      await loadFiles("Eliminata " + ref + ".");
+      await loadFiles("deleted", ref);
     } catch (error) {
       reportFailure(error);
     } finally {
@@ -210,7 +211,7 @@ async function downloadFile(item, button) {
   button.disabled = true;
   try {
     const handle = window.showSaveFilePicker ? await window.showSaveFilePicker({suggestedName: filename}) : null;
-    fileNotice("Download di " + filename + "…");
+    fileNotice("downloading", filename);
     const response = await releaseRequest(releaseURL(item), {headers: {"If-Match": '"' + item.sha256 + '"'}});
     if (handle) {
       await response.body.pipeTo(await handle.createWritable());
@@ -221,7 +222,7 @@ async function downloadFile(item, button) {
       link.click();
       setTimeout(() => URL.revokeObjectURL(link.href), 60000);
     }
-    fileNotice("Download di " + filename + " completato.");
+    fileNotice("downloaded", filename);
   } catch (error) {
     reportFailure(error);
   } finally {
@@ -229,8 +230,13 @@ async function downloadFile(item, button) {
   }
 }
 
+byId("buildFile").onchange = () => {
+  byId("fileName").textContent = byId("buildFile").files[0]?.name || tr("noFile");
+};
+
 function openUpload(name = "") {
   byId("uploadForm").reset();
+  byId("buildFile").onchange();
   byId("buildName").value = name;
   byId("uploadError").textContent = "";
   byId("upload").showModal();
@@ -243,28 +249,28 @@ byId("uploadForm").onsubmit = async event => {
   const version = byId("buildVersion").value.trim();
   const file = byId("buildFile").files[0];
   if (!validName.test(name) || !/^(0|[1-9]\d{0,8})(\.(0|[1-9]\d{0,8})){2}$/.test(version) || !file?.size) {
-    byId("uploadError").textContent = "Indica un nome valido, una versione X.Y.Z e un file non vuoto.";
+    byId("uploadError").textContent = tr("invalidUpload");
     return;
   }
   byId("uploadError").textContent = "";
-  byId("publishBuild").textContent = "Caricamento…";
+  byId("publishBuild").textContent = tr("loading");
   byId("uploadForm").inert = true;
   try {
     await releaseRequest(releaseURL({name, version}), {method: "PUT", body: file});
     byId("upload").close();
     byId("findFile").value = "";
     setType("");
-    await loadFiles("Pubblicata " + name + "@" + version + ".");
+    await loadFiles("published", name + "@" + version);
   } catch (error) {
-    byId("uploadError").textContent = error.message;
+    byId("uploadError").textContent = diagnostic(error);
   } finally {
-    byId("publishBuild").textContent = "Pubblica";
+    byId("publishBuild").textContent = tr("publish");
     byId("uploadForm").inert = false;
   }
 };
 
-byId("releaseNav").onclick = () => {
-  if (!byId("library").hidden || !canDiscard()) return;
+byId("releaseNav").onclick = async () => {
+  if (!byId("library").hidden || !await canDiscard()) return;
   dirty = false;
   byId("dashboard").hidden = true;
   byId("library").hidden = false;

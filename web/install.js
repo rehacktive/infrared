@@ -4,8 +4,8 @@ function installTarget(name, client, activity, item) {
   const plan = client.config?.[item.image ? "images" : "builds"]?.find(t => t.name === item.name);
   const installed = activity?.updates?.find(u => u.name === item.name)?.installed;
   const pending = activity?.manual?.some(m => m.component === item.name && ["queued", "running"].includes(m.outcome));
-  const reason = !client.read?.includes(item.name) ? "Lettura non autorizzata" :
-    !plan ? "Componente assente dal piano o tipo diverso" : pending ? "Aggiornamento già in corso" : "";
+  const reason = !client.read?.includes(item.name) ? tr("noRead") :
+    !plan ? tr("noTarget") : pending ? tr("alreadyUpdating") : "";
   const rollback = installed && installed.localeCompare(item.version, "en", {numeric: true}) > 0;
   const row = element("label", "", "installRow");
   if (reason) row.classList.add("unavailable");
@@ -14,17 +14,17 @@ function installTarget(name, client, activity, item) {
   box.disabled = Boolean(reason);
   box.setAttribute("aria-label", name);
   const label = element("span", name);
-  const info = [activity?.online ? "Online" : activity?.seen ? "Offline" : "Mai connesso"];
+  const info = [activity?.online ? "Online" : activity?.seen ? "Offline" : tr("never")];
   if (reason) {
     info.push(reason);
   } else {
-    info.push(plan.version ? "Fissa " + plan.version : "Segue l’ultima");
-    if (plan.systemd) info.push("Riavvio " + plan.systemd);
-    if (plan.compose) info.push("Ricreazione Compose " + plan.compose.service);
+    info.push(plan.version ? tr("pinned", plan.version) : tr("following"));
+    if (plan.systemd) info.push(tr("restarts", plan.systemd));
+    if (plan.compose) info.push(tr("recreates", plan.compose.service));
   }
   const detail = element("small", info.join(" · "), "reportSub");
   label.append(detail);
-  const value = element("span", installed ? "Installata " + installed : "Non confermata", "installValue");
+  const value = element("span", installed ? tr("installed") + " " + installed : tr("unconfirmed"), "installValue");
   if (rollback && !reason) value.append(element("small", "Rollback", "rollbackTag"));
   row.append(box, label, value);
   return {name, box, row, value, detail, rollback, online: activity?.online};
@@ -57,13 +57,13 @@ async function openInstall(item) {
     closed = true;
     clearTimeout(timer);
   };
-  byId("installTitle").textContent = "Installa " + ref;
+  byId("installTitle").textContent = tr("installRef", ref);
   byId("installRelease").textContent = (item.image || "Build") + " · " + formatSize(item.size);
   list.replaceChildren();
   picker.hidden = next.hidden = true;
-  summary.textContent = "Caricamento dei client…";
+  summary.textContent = tr("loadingClients");
   hint.textContent = error.textContent = search.value = "";
-  cancel.textContent = "Annulla";
+  cancel.textContent = tr("cancel");
   cancel.disabled = false;
   cancel.onclick = close;
   dialog.showModal();
@@ -75,7 +75,7 @@ async function openInstall(item) {
   } catch (e) {
     if (!closed) {
       summary.textContent = "";
-      error.textContent = e.message;
+      error.textContent = diagnostic(e);
     }
     return;
   }
@@ -97,7 +97,7 @@ async function openInstall(item) {
     all.checked = count > 0 && count === shown.length;
     all.indeterminate = count > 0 && count < shown.length;
     const total = selectedTargets().length;
-    summary.textContent = total + " selezionati su " + eligible.length + " disponibili";
+    summary.textContent = tr("selection", total, eligible.length);
     next.disabled = !total;
   }
   all.onchange = () => {
@@ -110,22 +110,22 @@ async function openInstall(item) {
     updateSelection();
   };
   function choose() {
-    byId("installTitle").textContent = "Installa " + ref;
+    byId("installTitle").textContent = tr("installRef", ref);
     byId("installRelease").textContent = (item.image || "Build") + " · " + formatSize(item.size);
     picker.hidden = next.hidden = !eligible.length;
     for (const t of targets) t.box.hidden = false;
     for (const t of eligible) t.box.disabled = false;
     search.oninput();
-    hint.textContent = "Per abilitare un client, concedi la lettura e configura il componente in Piano agente.";
-    if (!eligible.length) summary.textContent = "Nessun client disponibile per questa versione.";
-    cancel.textContent = "Annulla";
+    hint.textContent = tr("enableTarget");
+    if (!eligible.length) summary.textContent = tr("noTargets");
+    cancel.textContent = tr("cancel");
     cancel.onclick = close;
-    next.textContent = "Rivedi selezione";
+    next.textContent = tr("review");
     next.onclick = review;
   }
   function review() {
     const chosen = selectedTargets();
-    byId("installTitle").textContent = "Conferma installazione";
+    byId("installTitle").textContent = tr("confirmInstall");
     byId("installRelease").textContent = ref + (item.image ? " · " + item.image : " · Build");
     picker.hidden = true;
     for (const t of targets) {
@@ -135,19 +135,19 @@ async function openInstall(item) {
     list.scrollTop = 0;
     const rollback = chosen.filter(t => t.rollback).length;
     const offline = chosen.filter(t => !t.online).length;
-    summary.textContent = chosen.length + " client" + (rollback ? " · " + rollback + " rollback" : "") +
-      (offline ? " · " + offline + " senza connessione" : "");
-    hint.textContent = "La versione " + item.version + " resterà fissa nei piani selezionati. " +
-      "Gli agenti connessi la verificheranno subito, gli altri alla riconnessione. Si applicano i riavvii configurati.";
-    cancel.textContent = "Indietro";
+    summary.textContent = clientCount(chosen.length) +
+      (rollback ? " · " + tr(rollback === 1 ? "oneRollback" : "manyRollbacks", rollback) : "") +
+      (offline ? " · " + tr("offlineCount", offline) : "");
+    hint.textContent = tr("batchHint", item.version);
+    cancel.textContent = tr("back");
     cancel.onclick = choose;
-    next.textContent = "Installa su " + chosen.length + " client";
+    next.textContent = tr("installOn", clientCount(chosen.length));
     next.onclick = () => submit(chosen);
     cancel.focus();
   }
   async function submit(chosen) {
     cancel.disabled = next.disabled = true;
-    next.textContent = "Invio…";
+    next.textContent = tr("sending");
     let updates;
     try {
       const response = await releaseRequest(releaseURL(item) + "/install", {
@@ -156,20 +156,20 @@ async function openInstall(item) {
       });
       updates = await response.json();
     } catch (e) {
-      error.textContent = e instanceof TypeError ? "Connessione interrotta. Verifica lo stato dei client prima di riprovare." : e.message;
+      error.textContent = e instanceof TypeError ? tr("batchLost") : diagnostic(e);
     }
     cancel.disabled = false;
-    cancel.textContent = "Chiudi";
+    cancel.textContent = tr("close");
     cancel.onclick = close;
     next.hidden = true;
     if (closed || !updates) return;
-    byId("installTitle").textContent = "Installazione su " + chosen.length + " client";
+    byId("installTitle").textContent = tr("installingOn", clientCount(chosen.length));
     for (const t of chosen) {
-      t.detail.textContent = "Versione fissa " + item.version;
+      t.detail.textContent = tr("fixedVersion", item.version);
       t.value.textContent = manualLabel(updates[t.name]);
     }
-    hint.textContent = "Puoi chiudere questa finestra e seguire gli esiti in Client → Stato. La versione resta fissa anche se la richiesta immediata scade.";
-    loadFiles("Richiesta di installazione di " + ref + " inviata a " + chosen.length + " client.");
+    hint.textContent = tr("progressHint");
+    loadFiles(chosen.length === 1 ? "sentToOne" : "sentTo", ref, chosen.length);
     async function progress() {
       try {
         const status = await (await releaseRequest("api/status")).json();
@@ -185,18 +185,17 @@ async function openInstall(item) {
           t.value.textContent = manualLabel(m);
           if (outcome === "failed") {
             const report = status.clients[t.name]?.updates?.find(u => u.request_id === m.id);
-            if (report?.error) t.detail.textContent = report.error;
+            if (report?.error) t.detail.textContent = diagnostic(report.error);
           }
           t.value.className = "installValue " + (waiting ? "" : success ? "okChip" : "errorChip");
         }
-        summary.textContent = succeeded + " riuscite · " + pending + " in attesa o in corso · " +
-          (chosen.length - succeeded - pending) + " da verificare";
+        summary.textContent = tr("results", succeeded, pending, chosen.length - succeeded - pending);
         if (pending) timer = setTimeout(progress, 2000);
       } catch {
-        if (!closed) error.textContent = "Impossibile aggiornare gli esiti. Controlla Client → Stato.";
+        if (!closed) error.textContent = tr("resultsFailed");
       }
     }
-    summary.textContent = "Richieste inviate. Verifica degli esiti…";
+    summary.textContent = tr("checking");
     progress();
   }
   choose();

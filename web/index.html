@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Infrared · Console</title>
   <link rel="stylesheet" href="admin.css">
+  <script defer src="i18n.js"></script>
   <script defer src="admin.js"></script>
   <script defer src="releases.js"></script>
   <script defer src="status.js"></script>
@@ -30,11 +31,15 @@
       Infrared
     </div>
     <nav id="sections" hidden>
-      <button id="clientNav" aria-current="page"><svg><use href="#server"/></svg>Client</button>
-      <button id="releaseNav"><svg><use href="#cube"/></svg>File e versioni</button>
+      <button id="clientNav" aria-current="page"><svg><use href="#server"/></svg><span data-i18n="clients"></span></button>
+      <button id="releaseNav"><svg><use href="#cube"/></svg><span data-i18n="files"></span></button>
     </nav>
     <span id="host"></span>
-    <button id="logout" hidden><svg><use href="#exit"/></svg>Esci</button>
+    <select id="language" data-aria="language" data-title="language">
+      <option value="it" lang="it">Italiano</option>
+      <option value="en" lang="en">English</option>
+    </select>
+    <button id="logout" hidden data-aria="logout"><svg><use href="#exit"/></svg><span data-i18n="logout"></span></button>
   </div></header>
   <main id="login">
     <div class="orbit" aria-hidden="true">
@@ -43,49 +48,49 @@
       <span class="node"><svg><use href="#server"/></svg></span>
       <span class="node"><svg><use href="#cube"/></svg></span>
     </div>
-    <form id="auth">
+    <form id="auth" novalidate>
       <div class="icon"><svg><use href="#key"/></svg></div>
-      <h1>Accesso amministratore</h1>
-      <p>Gestisci client, release e piani di aggiornamento.</p>
-      <label for="password">Token amministratore</label>
-      <input id="password" type="password" placeholder="Inserisci il token" autocomplete="off" required autofocus>
+      <h1 data-i18n="signInTitle"></h1>
+      <p data-i18n="signInIntro"></p>
+      <label for="password" data-i18n="adminToken"></label>
+      <input id="password" type="password" data-placeholder="enterToken" autocomplete="off" required autofocus>
       <p id="authError" class="error" role="alert"></p>
-      <button class="primary">Accedi <svg><use href="#arrow"/></svg></button>
+      <button class="primary"><span data-i18n="signIn"></span> <svg><use href="#arrow"/></svg></button>
     </form>
   </main>
   <main id="dashboard" class="wrap" hidden>
     <div class="bar heading">
-      <h1>Client <span id="count"></span></h1>
-      <button id="reload" aria-label="Ricarica client e catalogo" title="Ricarica client e catalogo"><svg><use href="#refresh"/></svg></button>
-      <button class="primary" id="create"><svg><use href="#add"/></svg>Nuovo client</button>
+      <h1><span data-i18n="clients"></span> <span id="count"></span></h1>
+      <button id="reload" data-aria="reloadClients" data-title="reloadClients"><svg><use href="#refresh"/></svg></button>
+      <button class="primary" id="create"><svg><use href="#add"/></svg><span data-i18n="newClient"></span></button>
     </div>
     <p id="error" class="error" role="alert"></p>
     <div class="panel">
       <aside>
-        <div class="search"><svg><use href="#search"/></svg><input id="filter" type="search" placeholder="Cerca client…" aria-label="Cerca client"></div>
+        <div class="search"><svg><use href="#search"/></svg><input id="filter" type="search" data-placeholder="searchPlaceholder" data-aria="searchClients"></div>
         <div id="list"></div>
       </aside>
       <section id="empty" hidden>
         <div class="icon"><svg><use href="#server"/></svg></div>
-        <h2>Nessun client configurato</h2>
-        <p>Crea il primo client per assegnargli i permessi.</p>
-        <button id="importClients">Importa clients.yaml</button>
+        <h2 data-i18n="noClientsTitle"></h2>
+        <p data-i18n="noClientsHint"></p>
+        <button id="importClients" data-i18n="importClients"></button>
       </section>
       <section id="editor">
         <div class="bar detail">
           <div class="icon"><svg><use href="#server"/></svg></div>
           <h2 id="title"></h2>
-          <button id="rotate"><svg><use href="#key"/></svg>Rigenera token</button>
-          <button id="revoke" class="danger"><svg><use href="#trash"/></svg>Revoca</button>
+          <button id="rotate"><svg><use href="#key"/></svg><span data-i18n="rotate"></span></button>
+          <button id="revoke" class="danger"><svg><use href="#trash"/></svg><span data-i18n="revoke"></span></button>
         </div>
         <div id="identity" hidden>
-          <label for="name">Nome client</label>
-          <input id="name" maxlength="128" placeholder="es. vps-milano" autocomplete="off">
+          <label for="name" data-i18n="clientName"></label>
+          <input id="name" maxlength="128" data-placeholder="exampleClient" autocomplete="off">
         </div>
         <div class="tabs">
-          <button id="activityTab" aria-pressed="false" aria-controls="activity">Stato</button>
-          <button id="permissionsTab" aria-pressed="true" aria-controls="permissions">Permessi</button>
-          <button id="planTab" aria-pressed="false" aria-controls="plan">Piano agente</button>
+          <button id="activityTab" aria-pressed="false" aria-controls="activity" data-i18n="status"></button>
+          <button id="permissionsTab" aria-pressed="true" aria-controls="permissions" data-i18n="permissions"></button>
+          <button id="planTab" aria-pressed="false" aria-controls="plan" data-i18n="plan"></button>
         </div>
         <div id="activity" hidden>
           <div class="bar lastContact">
@@ -93,63 +98,63 @@
               <span id="presence"></span>
               <p id="lastSeen"></p>
             </div>
-            <button id="refreshActivity" aria-label="Aggiorna stato" title="Aggiorna stato"><svg><use href="#refresh"/></svg></button>
+            <button id="refreshActivity" data-aria="refreshStatus" data-title="refreshStatus"><svg><use href="#refresh"/></svg></button>
           </div>
           <p role="alert" class="error" id="activityError"></p>
-          <h3>Versioni installate</h3>
-          <p>Usa <strong>Aggiorna ora</strong> per scegliere una versione o fare un rollback. Per le immagini, la versione conferma il caricamento, non il riavvio del container.</p>
+          <h3 data-i18n="installedVersions"></h3>
+          <p><span data-i18n="use"></span> <strong data-i18n="updateNow"></strong> <span data-i18n="updateHint"></span></p>
           <div id="installed"></div>
-          <h3>Errori recenti</h3>
+          <h3 data-i18n="recentErrors"></h3>
           <div id="errorHistory"></div>
         </div>
         <div id="permissions">
-        <h3>Permessi per componente</h3>
-        <p>La lettura consente il download, la scrittura autorizza il push di nuove versioni.</p>
+        <h3 data-i18n="componentPermissions"></h3>
+        <p data-i18n="permissionHint"></p>
         <table>
-          <thead><tr><th>Componente</th><th>Lettura</th><th>Scrittura</th></tr></thead>
+          <thead><tr><th data-i18n="component"></th><th data-i18n="read"></th><th data-i18n="write"></th></tr></thead>
           <tbody id="rows"></tbody>
         </table>
-        <form id="addComponent">
-          <input id="component" placeholder="Nome componente non pubblicato" aria-label="Nome componente non pubblicato" maxlength="128" required autocomplete="off">
-          <button><svg><use href="#add"/></svg>Aggiungi</button>
+        <form id="addComponent" novalidate>
+          <input id="component" data-placeholder="unpublishedName" data-aria="unpublishedName" maxlength="128" required autocomplete="off">
+          <button><svg><use href="#add"/></svg><span data-i18n="add"></span></button>
         </form>
         </div>
         <div id="plan" hidden>
-          <h3>Aggiornamenti sulla VPS</h3>
-          <p>Segui le nuove release oppure fissa una versione. Scegli i componenti abilitati in lettura nella scheda Permessi.</p>
+          <h3 data-i18n="vpsUpdates"></h3>
+          <p data-i18n="planHint"></p>
           <div class="fields">
-            <label>Intervallo predefinito<input id="interval" placeholder="5m"></label>
-            <label class="check"><input type="checkbox" id="selfUpdate">Aggiorna Infrared</label>
+            <label><span data-i18n="defaultInterval"></span><input id="interval" placeholder="5m"></label>
+            <label class="check"><input type="checkbox" id="selfUpdate"><span data-i18n="selfUpdate"></span></label>
           </div>
-          <p id="selfHint" hidden>Abilita la lettura del binario per la VPS, ad esempio infrared-linux-amd64.</p>
+          <p id="selfHint" hidden data-i18n="selfHint"></p>
           <div id="targets"></div>
           <div class="bar actions">
             <button id="newBuild"><svg><use href="#add"/></svg>Build</button>
-            <button id="newImage"><svg><use href="#add"/></svg>Immagine Docker</button>
-            <button id="importPlan">Importa client.yaml</button>
+            <button id="newImage"><svg><use href="#add"/></svg><span data-i18n="dockerImage"></span></button>
+            <button id="importPlan" data-i18n="importPlan"></button>
           </div>
-          <p>Un piano vuoto sospende gli aggiornamenti e lascia intatti i file e i container già installati.</p>
+          <p data-i18n="emptyPlan"></p>
         </div>
         <footer class="bar">
           <span id="status" role="status"></span>
-          <button id="cancel">Annulla</button>
-          <button id="save" class="primary">Salva modifiche</button>
+          <button id="cancel" data-i18n="cancel"></button>
+          <button id="save" class="primary" data-i18n="save"></button>
         </footer>
       </section>
     </div>
   </main>
   <main id="library" class="wrap" hidden>
     <div class="bar heading">
-      <h1>File e versioni</h1>
-      <button id="refreshFiles" title="Ricarica catalogo" aria-label="Ricarica catalogo"><svg><use href="#refresh"/></svg></button>
-      <button class="primary" id="newRelease"><svg><use href="#add"/></svg>Carica build</button>
+      <h1 data-i18n="files"></h1>
+      <button id="refreshFiles" data-title="reloadCatalog" data-aria="reloadCatalog"><svg><use href="#refresh"/></svg></button>
+      <button class="primary" id="newRelease"><svg><use href="#add"/></svg><span data-i18n="uploadBuild"></span></button>
     </div>
     <p id="fileStatus" role="status"></p>
     <div class="inventory">
       <div class="bar tools">
-        <div class="search"><svg><use href="#search"/></svg><input id="findFile" type="search" aria-label="Cerca file e versioni" placeholder="Cerca nome, versione, tag o SHA-256…"></div>
-        <div class="bar" id="types" role="group" aria-label="Tipo di file">
-          <button aria-pressed="true" data-filter="">Tutti</button>
+        <div class="search"><svg><use href="#search"/></svg><input id="findFile" type="search" data-aria="searchFiles" data-placeholder="findFile"></div>
+        <div class="bar" id="types" role="group" data-aria="fileType">
+          <button aria-pressed="true" data-filter="" data-i18n="all"></button>
           <button aria-pressed="false" data-filter="Build">Build</button>
           <button aria-pressed="false" data-filter="Docker">Docker</button>
         </div>
@@ -162,27 +167,30 @@
     <h2 id="installTitle"></h2>
     <p id="installRelease"></p>
     <div id="installPicker">
-      <input type="search" id="installSearch" placeholder="Cerca client…" aria-label="Cerca client">
-      <label class="bar"><input type="checkbox" id="installAll">Seleziona tutti i client visibili</label>
+      <input type="search" id="installSearch" data-placeholder="searchPlaceholder" data-aria="searchClients">
+      <label class="bar"><input type="checkbox" id="installAll"><span data-i18n="selectVisible"></span></label>
     </div>
     <div id="installClients"></div>
     <p id="installSummary" role="status"></p>
     <p id="installHint"></p>
     <p id="installError" role="alert" class="error"></p>
     <div class="bar">
-      <button id="installCancel">Annulla</button>
-      <button id="installNext" class="primary">Rivedi selezione</button>
+      <button id="installCancel" data-i18n="cancel"></button>
+      <button id="installNext" class="primary" data-i18n="review"></button>
     </div>
   </dialog>
   <dialog id="upload" aria-labelledby="uploadTitle">
-    <h2 id="uploadTitle">Carica build</h2>
-    <p>Una versione già pubblicata non può essere sovrascritta. Per le immagini Docker usa <code>infrared push -image</code>.</p>
-    <form id="uploadForm">
-      <label>Nome componente<input id="buildName" required maxlength="128" placeholder="es. api-linux-amd64"></label>
-      <label>Versione<input id="buildVersion" required maxlength="29" placeholder="1.0.0"></label>
-      <label>File della build<input type="file" required id="buildFile"></label>
+    <h2 id="uploadTitle" data-i18n="uploadBuild"></h2>
+    <p><span data-i18n="uploadHint"></span> <code>infrared push -image</code>.</p>
+    <form id="uploadForm" novalidate>
+      <label><span data-i18n="componentName"></span><input id="buildName" required maxlength="128" data-placeholder="exampleBuild"></label>
+      <label><span data-i18n="version"></span><input id="buildVersion" required maxlength="29" placeholder="1.0.0"></label>
+      <label><span data-i18n="buildFile"></span><span class="filePicker">
+        <input type="file" required id="buildFile">
+        <span data-i18n="chooseFile"></span><span id="fileName" data-i18n="noFile"></span>
+      </span></label>
       <p class="error" role="alert" id="uploadError"></p>
-      <div class="bar"><button type="button" id="cancelUpload">Annulla</button><button class="primary" id="publishBuild">Pubblica</button></div>
+      <div class="bar"><button type="button" id="cancelUpload" data-i18n="cancel"></button><button class="primary" id="publishBuild" data-i18n="publish"></button></div>
     </form>
   </dialog>
   <dialog id="releaseDialog" aria-labelledby="releaseTitle">
@@ -191,49 +199,56 @@
     <dl id="metadata"></dl>
     <p id="impact"></p>
     <div class="bar">
-      <button id="dismissRelease">Chiudi</button>
-      <button id="copyDigest">Copia SHA-256</button>
-      <button class="primary" id="confirmDelete">Elimina versione</button>
+      <button id="dismissRelease" data-i18n="close"></button>
+      <button id="copyDigest" data-i18n="copyDigest"></button>
+      <button class="primary" id="confirmDelete" data-i18n="deleteVersion"></button>
     </div>
   </dialog>
   <input type="file" id="yamlFile" accept=".yaml,.yml" hidden>
+  <dialog id="confirmation" aria-labelledby="question">
+    <h3 id="question"></h3>
+    <form method="dialog" class="bar">
+      <button value="cancel" data-i18n="cancel" autofocus></button>
+      <button value="confirm" id="accept" class="primary"></button>
+    </form>
+  </dialog>
   <dialog id="manualDialog" aria-labelledby="manualTitle">
     <div class="icon"><svg><use href="#refresh"/></svg></div>
-    <h2 id="manualTitle">Aggiorna ora</h2>
+    <h2 id="manualTitle" data-i18n="updateNow"></h2>
     <p id="manualInstalled"></p>
-    <label for="manualVersion">Versione da installare</label>
+    <label for="manualVersion" data-i18n="versionToInstall"></label>
     <select id="manualVersion" aria-describedby="manualTarget"></select>
     <p id="manualTarget" aria-live="polite"></p>
     <p id="manualEffect"></p>
     <p id="manualQueue"></p>
     <p id="manualError" class="error" role="alert"></p>
     <div class="bar">
-      <button id="cancelManual">Annulla</button>
-      <button id="confirmManual" class="primary">Aggiorna ora</button>
+      <button id="cancelManual" data-i18n="cancel"></button>
+      <button id="confirmManual" class="primary" data-i18n="updateNow"></button>
     </div>
   </dialog>
   <template id="target">
     <fieldset>
       <legend></legend>
       <div class="fields">
-        <label>Componente<select name="component"></select></label>
-        <label>Versione<input name="version" placeholder="Ultima disponibile"></label>
-        <label>Intervallo<input name="interval" placeholder="Predefinito"></label>
-        <label class="buildOnly check"><input name="exec" type="checkbox">Eseguibile</label>
-        <label class="buildOnly">Destinazione<input name="out" placeholder="/opt/api/api"></label>
-        <label class="buildOnly">Riavvia systemd<input name="systemd" placeholder="Facoltativo · api.service"></label>
-        <label class="imageOnly">File Compose<input name="file" placeholder="Facoltativo · /opt/compose.yaml"></label>
-        <label class="imageOnly">Servizio da ricreare<input name="service" placeholder="Facoltativo · frontend"></label>
+        <label><span data-i18n="component"></span><select name="component"></select></label>
+        <label><span data-i18n="version"></span><input name="version" data-placeholder="latestAvailable"></label>
+        <label><span data-i18n="interval"></span><input name="interval" data-placeholder="default"></label>
+        <label class="buildOnly check"><input name="exec" type="checkbox"><span data-i18n="executable"></span></label>
+        <label class="buildOnly"><span data-i18n="destination"></span><input name="out" placeholder="/opt/api/api"></label>
+        <label class="buildOnly"><span data-i18n="restartSystemd"></span><input name="systemd" data-placeholder="optionalUnit"></label>
+        <label class="imageOnly"><span data-i18n="composeFile"></span><input name="file" data-placeholder="optionalFile"></label>
+        <label class="imageOnly"><span data-i18n="composeService"></span><input name="service" data-placeholder="optionalService"></label>
       </div>
-      <button class="danger"><svg><use href="#trash"/></svg>Rimuovi dal piano</button>
+      <button class="danger"><svg><use href="#trash"/></svg><span data-i18n="removeTarget"></span></button>
     </fieldset>
   </template>
   <dialog id="secret" aria-labelledby="tokenTitle">
     <div class="icon"><svg><use href="#key"/></svg></div>
     <h2 id="tokenTitle"></h2>
-    <p>Conserva il token adesso. Non potrai più visualizzarlo. Impostalo sul client come <code>INFRARED_TOKEN</code>.</p>
-    <textarea id="token" readonly rows="3" aria-label="Token client"></textarea>
-    <div class="bar"><button id="copy">Copia token</button><button id="done" class="primary">Chiudi</button></div>
+    <p><span data-i18n="tokenHint"></span> <code>INFRARED_TOKEN</code>.</p>
+    <textarea id="token" readonly rows="3" data-aria="clientToken"></textarea>
+    <div class="bar"><button id="copy" data-i18n="copyToken"></button><button id="done" class="primary" data-i18n="close"></button></div>
   </dialog>
 </body>
 </html>

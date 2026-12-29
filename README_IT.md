@@ -23,14 +23,16 @@ echo 'demo' > /tmp/infrared-demo.txt
 ```
 
 Apri [la console](http://127.0.0.1:8080/admin/) e accedi con il token appena generato.
+Usa il selettore in alto a destra per passare da **Italiano** a **English**.
+Il browser ricorda la scelta. Le schermate mostrano dati di esempio.
 
 1. Premi **Nuovo client**, scegli un nome come `vps-milano` e abilita la lettura di `demo`.
 
-   ![Nuovo client vps-milano con la sola lettura abilitata per la build demo](docs/screenshots/permissions.png)
+   ![Nuovo client vps-milano con la sola lettura abilitata per la build demo](docs/screenshots/it/permissions.png)
 
 2. In **Piano agente**, premi **Build**, scegli `demo` e inserisci `/tmp/infrared-installed.txt` come destinazione.
 
-   ![Piano agente della build demo con il file di destinazione e l’intervallo predefinito di cinque minuti](docs/screenshots/agent-plan.png)
+   ![Piano agente della build demo con il file di destinazione e l’intervallo predefinito di cinque minuti](docs/screenshots/it/agent-plan.png)
 
 3. Premi **Crea client**. Copia il token del client, visibile solo in questo momento.
 4. In un secondo terminale sostituisci `<client-token>` con il token del client.
@@ -103,7 +105,7 @@ precedente. Se fallisce il riavvio di systemd o la ricreazione con Compose,
 vedrai la versione installata e l'errore di attivazione. Lo storico conserva
 gli ultimi 20 errori per client, anche dopo un tentativo riuscito.
 
-![Stato di vps-milano con ultimo contatto, versioni installate della build e dell’immagine Docker e un precedente errore di Compose](docs/screenshots/status.png)
+![Stato di vps-milano con ultimo contatto, versioni installate della build e dell’immagine Docker e un precedente errore di Compose](docs/screenshots/it/status.png)
 
 Aggiorna e riavvia sia il server sia gli agenti. SQLite aggiunge le tabelle al
 primo avvio. I client precedenti aggiornano l'ultimo contatto ma non inviano
@@ -123,7 +125,7 @@ La selezione iniziale rispecchia il piano salvato.
 - Per riprendere gli aggiornamenti automatici scegli **Segui l’ultima versione**
   e premi **Salva e aggiorna**.
 
-![Conferma del rollback di api-linux su vps-milano dalla 2.0.0 alla 1.0.0 con riavvio di api.service](docs/screenshots/rollback.png)
+![Conferma del rollback di api-linux su vps-milano dalla 2.0.0 alla 1.0.0 con riavvio di api.service](docs/screenshots/it/rollback.png)
 
 Il server salva il piano e la richiesta in una transazione. La scelta resta
 valida anche se la richiesta immediata scade o l'installazione fallisce.
@@ -145,7 +147,7 @@ dai file filtrati. Cerca per nome, versione, tag Docker o SHA-256. Da **Dettagli
 puoi copiare il digest e vedere quali piani richiedono la versione. Il catalogo
 mostra le release sul server. Lo stato di installazione sulle VPS può differire.
 
-![Catalogo delle versioni di api-linux e web-docker con le ultime release evidenziate e i pulsanti Installa](docs/screenshots/catalog.png)
+![Catalogo delle versioni di api-linux e web-docker con le ultime release evidenziate e i pulsanti Installa](docs/screenshots/it/catalog.png)
 
 Usa **Carica build** o **Nuova versione** per pubblicare un file. Per le immagini
 usa `infrared push -image`. Puoi scaricare ogni build e ogni archivio Docker.
@@ -161,7 +163,7 @@ alla versione precedente. Se vuoi conservare il file, scaricalo prima di elimina
    visibili. Servono il permesso di lettura e una voce di tipo compatibile nel
    **Piano agente**. Ogni client mantiene la propria destinazione e i propri riavvii.
 
-   ![vps-milano e vps-roma selezionati per il rollback ad api-linux 1.0.0. Il client CI è escluso perché privo del permesso di lettura.](docs/screenshots/install.png)
+   ![vps-milano e vps-roma selezionati per il rollback ad api-linux 1.0.0. Il client CI è escluso perché privo del permesso di lettura.](docs/screenshots/it/install.png)
 
 3. Premi **Rivedi selezione**, controlla i rollback e conferma con **Installa su N client**.
 
