@@ -142,9 +142,11 @@ superiore a 25 secondi.
 
 ## File e versioni
 
-Dopo l'accesso apri **File e versioni** accanto a **Client**. Il catalogo raggruppa
-le versioni per componente, evidenzia la più recente e mostra lo spazio occupato
-dai file filtrati. Cerca per nome, versione, tag Docker o SHA-256. Da **Dettagli**
+Apri **File e versioni** accanto a **Client**. Il catalogo mostra inizialmente
+l’ultima versione di ciascun componente. Premi **Versioni precedenti** sul componente
+che ti interessa per espandere lo storico, poi **Nascondi precedenti** per richiuderlo.
+I totali includono tutte le versioni che corrispondono ai filtri.
+Cerca per nome, versione, tag Docker o SHA-256. Da **Dettagli**
 puoi copiare il digest e vedere quali piani richiedono la versione. Il catalogo
 mostra le release sul server. Lo stato di installazione sulle VPS può differire.
 
@@ -171,13 +173,14 @@ inserisci `api.service` nel campo systemd.
 
 Per token, chiavi API o configurazioni che contengono credenziali, scegli
 **Secret**. Cifra il file in locale con [age](https://github.com/FiloSottile/age)
-prima della pubblicazione. Su ogni VPS genera una coppia di chiavi distinta in
-una directory privata. Comunica a chi pubblica la chiave pubblica stampata dal
-comando e verificatela insieme.
+prima della pubblicazione. Su ogni VPS crea la directory `/etc/infrared` e genera
+una coppia di chiavi distinta. Assicurati che l’utente dell’agente possa leggere
+la chiave privata. Verifica insieme a chi pubblica la chiave pubblica stampata
+dal comando.
 
 ```sh
 umask 077
-age-keygen -o vps.key
+age-keygen -o /etc/infrared/age.key
 ```
 
 Sulla macchina di pubblicazione assegna la chiave pubblica a `VPS_RECIPIENT`.
@@ -197,20 +200,37 @@ ogni Secret. Il tipo resta vincolato al nome anche dopo aver eliminato tutte le 
 
 ![Caricamento di un Secret con le istruzioni per cifrare un token API](docs/screenshots/it/secret.png)
 
-Abilita la lettura sui client destinatari. In **Piano agente → Secret**, scegli
-`api-prod-token` e imposta la destinazione `/etc/api/token.age`. L’agente installa
-il file cifrato con permessi `0600`. Il proprietario del file può passare il token
-a un’applicazione che lo accetta sullo standard input.
+L’agente legge la chiave privata da `/etc/infrared/age.key`. Se usi una chiave
+esistente in un altro percorso, imposta `INFRARED_AGE_KEY_FILE=/percorso/vps.key`
+nell’ambiente di `infrared agent` o `infrared install`. Con systemd puoi aggiungere
+la variabile a `/etc/infrared/client.env` e riavviare l’agente. Usa un file di identità
+age nativo senza passphrase, leggibile dall’utente dell’agente con permessi `0600`
+o `0400`. L’agente integra la libreria age e mantiene la chiave privata sulla VPS.
 
-```sh
-age -d -i vps.key /etc/api/token.age | my-app --token-stdin
+Abilita la lettura sui client destinatari. In **Piano agente → Secret**, scegli
+`api-prod-token`, imposta la destinazione in chiaro `/etc/api/token` e indica
+`api.service` per riavviare il servizio dopo l’installazione. Se prima usavi
+`/etc/api/token.age`, aggiorna la destinazione e configura il servizio per leggere
+direttamente il token decifrato.
+
+![Piano agente con la destinazione del Secret e il servizio systemd da riavviare](docs/screenshots/it/secret-plan.png)
+
+L’agente controlla dimensione e SHA-256 del file cifrato, poi lo decifra sulla VPS.
+Al termine della verifica di integrità, sostituisce atomicamente il file di
+destinazione con permessi `0600`. Il proprietario è l’utente che esegue l’agente.
+Se la decifratura fallisce, il file precedente resta al suo posto e il servizio
+continua a funzionare. Se il contenuto e i permessi sono già aggiornati, l’agente
+riprova solo un eventuale riavvio rimasto in sospeso.
+
+Se `api.service` usa un altro utente, puoi usare [LoadCredential di systemd](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#LoadCredential=)
+nell’unità di `api.service`. Il processo legge il token da `$CREDENTIALS_DIRECTORY/api-token`.
+
+```ini
+[Service]
+LoadCredential=api-token:/etc/api/token
 ```
 
-Il server controlla l’intestazione age binaria e la dimensione minima del contenuto.
-Solo il destinatario può verificare l’integrità dell’intero file durante la decifratura.
-Infrared segnala l’installazione del file cifrato. Il servizio deve verificare il
-successo della decifratura prima di usare il token. Custodisci la chiave privata
-sulla VPS. Per la rotazione genera un nuovo token, cifralo per i destinatari attuali,
+Per la rotazione genera un nuovo token, cifralo per i destinatari attuali,
 pubblica una nuova versione e revoca il vecchio token presso il fornitore. La revoca
 della lettura blocca i download futuri. Le copie già scaricate restano sui client.
 

@@ -1,12 +1,14 @@
 "use strict";
 
 let releases = [], fileType = "";
+const expandedComponents = new Set();
 let librarySession = new AbortController();
 
 function resetLibrary() {
   librarySession.abort();
   librarySession = new AbortController();
   releases = [];
+  expandedComponents.clear();
   byId("sections").hidden = byId("library").hidden = true;
   byId("clientNav").setAttribute("aria-current", "page");
   byId("releaseNav").removeAttribute("aria-current");
@@ -112,28 +114,58 @@ function renderFiles() {
       add.onclick = () => openUpload(name);
       header.append(add);
     }
-    group.append(header);
-    for (const item of items) {
-      const row = element("div", "", "releaseRow");
-      const version = element("div", "", "bar version");
-      version.append(element("strong", item.version));
-      if (item.latest) version.append(element("small", tr("latest")));
-      const type = element("div", fileLabel(item), item.secret ? "secretTag" : item.image ? "imageTag" : "buildTag");
-      type.title = tr(item.secret ? "secretHint" : item.image ? "dockerImage" : "fileExamples");
-      const size = element("span", formatSize(item.size), "fileSize");
-      const hash = element("code", item.sha256.slice(0, 12) + "…");
-      hash.title = "SHA-256 " + item.sha256;
-      const actions = element("div", "", "bar rowActions");
-      const install = fileAction("", tr("install"), item, openInstall);
-      install.className = "updateNow";
-      actions.append(install, fileAction("", tr("details"), item, r => showRelease(r, false)),
-        fileAction("download", tr("download"), item, downloadFile),
-        fileAction("trash", tr("delete"), item, r => showRelease(r, true)));
-      row.append(version, type, size, hash, actions);
-      group.append(row);
+    // The catalog is ordered newest first, including after filtering.
+    group.append(header, releaseRow(items[0]));
+    if (items.length > 1) {
+      const history = element("div", "", "olderReleases");
+      history.id = "versions-" + name;
+      const toggle = element("button", "", "toggleVersions");
+      toggle.type = "button";
+      toggle.setAttribute("aria-controls", history.id);
+      toggle.innerHTML = '<svg aria-hidden="true"><use href="#chevron"/></svg>';
+      const label = element("span");
+      toggle.append(label);
+      function showHistory(expanded) {
+        history.hidden = !expanded;
+        if (expanded && !history.childElementCount) {
+          for (const item of items.slice(1)) history.append(releaseRow(item));
+        }
+        toggle.setAttribute("aria-expanded", expanded);
+        const n = items.length - 1;
+        label.textContent = expanded ? tr("hidePrevious") : tr(n === 1 ? "onePrevious" : "manyPrevious", n);
+        toggle.setAttribute("aria-label", label.textContent + " · " + name);
+      }
+      toggle.onclick = () => {
+        if (history.hidden) expandedComponents.add(name);
+        else expandedComponents.delete(name);
+        showHistory(history.hidden);
+      };
+      showHistory(expandedComponents.has(name));
+      header.append(toggle);
+      group.append(history);
     }
     files.append(group);
   }
+}
+
+function releaseRow(item) {
+  const row = element("div", "", "releaseRow");
+  const version = element("div", "", "bar version");
+  version.append(element("strong", item.version));
+  if (item.latest) version.append(element("small", tr("latest")));
+  const type = element("div", fileLabel(item), item.secret ? "secretTag" : item.image ? "imageTag" : "buildTag");
+  type.title = tr(item.secret ? "secretHint" : item.image ? "dockerImage" : "fileExamples");
+  const size = element("span", formatSize(item.size), "fileSize");
+  const hash = element("code", item.sha256.slice(0, 12) + "…");
+  hash.title = "SHA-256 " + item.sha256;
+  const actions = element("div", "", "bar rowActions");
+  const install = fileAction("", tr("install"), item, openInstall);
+  install.className = "updateNow";
+  actions.append(install, fileAction("", tr("details"), item, r => showRelease(r, false)),
+    fileAction("download", tr("download"), item, downloadFile),
+    fileAction("trash", tr("delete"), item, r => showRelease(r, true)));
+  row.append(version, type, size, hash, actions);
+  return row;
 }
 
 function setType(type) {

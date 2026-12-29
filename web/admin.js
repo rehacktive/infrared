@@ -353,7 +353,7 @@ function addTarget(kind, target, type = catalog[target?.name]) {
   field.querySelector("legend").dataset.i18n = kind === "images" ? "dockerImage" : secret ? "secret" : "file";
   if (secret) {
     field.querySelector("p.buildOnly").dataset.i18n = "secretMode";
-    field.querySelector("[name=out]").placeholder = "/etc/api/token.age";
+    field.querySelector("[name=out]").placeholder = "/etc/api/token";
   }
   translateUI(field);
   updateChoices(field, target?.name || "");

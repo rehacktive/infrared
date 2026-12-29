@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -148,8 +149,9 @@ func (s store) serve(ctx context.Context, addr, cert, key string, policy accessP
 }
 
 type client struct {
-	base, token string
-	http        *http.Client
+	base, token      string
+	http             *http.Client
+	installedSecrets sync.Map // component name -> secretFingerprint, process-local only
 }
 
 func newClient(base, token string, timeout time.Duration) (*client, error) {
@@ -158,7 +160,7 @@ func newClient(base, token string, timeout time.Duration) (*client, error) {
 		(u.Scheme != "https" && !(u.Scheme == "http" && loopback(u.Hostname()))) {
 		return nil, errors.New("INFRARED_URL deve essere HTTPS o HTTP su localhost")
 	}
-	return &client{strings.TrimRight(base, "/"), token, &http.Client{
+	return &client{base: strings.TrimRight(base, "/"), token: token, http: &http.Client{
 		Timeout:       timeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}, nil

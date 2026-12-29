@@ -164,12 +164,14 @@ header .brand:has(+ nav:not([hidden])) { margin-right: 28px }
 #fileStatus:empty { display: none }
 #fileStatus.error { color: #bd1d27 }
 .noFiles { padding: 56px 20px; text-align: center; border-top: 1px solid var(--line) }
-.groupTitle { background: #f7f8fa; border-block: 1px solid var(--line); padding: 10px 24px; min-height: 54px }
+.groupTitle { background: #f7f8fa; border-block: 1px solid var(--line); padding: 10px 24px; min-height: 54px; flex-wrap: wrap }
 .groupTitle h3 { font-size: 15px; overflow-wrap: anywhere; margin-right: auto }
 .groupTitle svg { color: #5c6474 }
 .groupTitle button { color: #545d6f; font-size: 12px; min-height: 30px; padding: 0 10px }
 .releaseRow { display: grid; align-items: center; grid-template-columns: minmax(140px,1fr) minmax(150px,1.65fr) minmax(90px,0.65fr) minmax(120px,1fr) auto; gap: 16px; margin: 0 24px; padding: 14px 0 }
-.releaseRow + .releaseRow { border-top: 1px solid var(--line) }
+.toggleVersions svg { width: 15px; height: 15px }
+.toggleVersions[aria-expanded=true] svg { transform: rotate(180deg) }
+.olderReleases .releaseRow { border-top: 1px solid var(--line) }
 .releaseRow code, .fileSize { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums }
 .version { flex-wrap: wrap; gap: 6px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums }
 .version small, .buildTag, .imageTag, .secretTag { padding: 3px 8px; border-radius: 6px; font-size: 12px; font-weight: 550; width: fit-content; max-width: 100%; overflow-wrap: anywhere }

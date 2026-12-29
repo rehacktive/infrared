@@ -51,7 +51,7 @@ type target struct {
 	mode          os.FileMode
 }
 
-func (t target) current(r release) (bool, error) {
+func (t target) current(size int64, digest string) (bool, error) {
 	info, err := os.Lstat(t.out)
 	if os.IsNotExist(err) {
 		return false, nil
@@ -62,7 +62,7 @@ func (t target) current(r release) (bool, error) {
 	if !info.Mode().IsRegular() {
 		return false, fmt.Errorf("%s deve essere un file regolare", t.out)
 	}
-	if info.Size() != r.Size || info.Mode().Perm() != t.mode {
+	if info.Size() != size || info.Mode().Perm() != t.mode {
 		return false, nil
 	}
 	f, err := os.Open(t.out)
@@ -74,7 +74,7 @@ func (t target) current(r release) (bool, error) {
 	if _, err := io.Copy(hash, f); err != nil {
 		return false, err
 	}
-	return hex.EncodeToString(hash.Sum(nil)) == r.SHA256, nil
+	return hex.EncodeToString(hash.Sum(nil)) == digest, nil
 }
 
 func checkBinary(path string) error {
@@ -97,7 +97,7 @@ func (c *client) apply(ctx context.Context, t target, r release) (bool, error) {
 		if t.command != "install" || t.mode&0111 != 0 {
 			return false, errors.New("un Secret richiede una destinazione non eseguibile")
 		}
-		t.mode = 0600
+		return c.installSecret(ctx, t, r)
 	}
 	if t.command == "load" {
 		if r.Image == "" {
@@ -123,7 +123,7 @@ func (c *client) apply(ctx context.Context, t target, r release) (bool, error) {
 	if r.Image != "" {
 		return false, errors.New("usa load per una immagine Docker")
 	}
-	current, err := t.current(r)
+	current, err := t.current(r.Size, r.SHA256)
 	if err != nil || current {
 		return false, err
 	}
@@ -141,6 +141,10 @@ func (c *client) apply(ctx context.Context, t target, r release) (bool, error) {
 			return false, err
 		}
 	}
+	return t.replace(ctx, path)
+}
+
+func (t target) replace(ctx context.Context, path string) (bool, error) {
 	if err := os.Chmod(path, t.mode); err != nil {
 		return false, err
 	}

@@ -138,8 +138,10 @@ no inbound ports. If you use a reverse proxy, set its read timeout above 25 seco
 
 ## Files and versions
 
-After signing in, open **Files and versions** next to **Clients**. The catalog groups
-versions by component, marks the latest and sums the sizes of matching files.
+Open **Files and versions** next to **Clients**. The catalog initially shows the
+latest version of each component. Click **Previous versions** on a component to
+expand its history, then **Hide previous versions** to collapse it. Totals include
+all versions that match the filters.
 Search by name, version, Docker tag or SHA-256. Open **Details** to copy the digest
 and see which plans request that version. This reflects releases on the server.
 Installed versions on each VPS may differ.
@@ -167,13 +169,13 @@ name the component `api-config`. Grant the client read access, then select
 
 For tokens, API keys or configuration files containing credentials, choose
 **Secret**. Encrypt the file locally with [age](https://github.com/FiloSottile/age)
-before publishing. On each target VPS, generate a separate identity in a private
-directory and give the publisher the public key printed by the command. Verify
-the public key with the VPS operator.
+before publishing. On each VPS, create the `/etc/infrared` directory and generate
+a separate identity. Ensure the agent user can read the private key. Give the
+publisher the public key printed by the command and verify it together.
 
 ```sh
 umask 077
-age-keygen -o vps.key
+age-keygen -o /etc/infrared/age.key
 ```
 
 On the publishing machine, set `VPS_RECIPIENT` to that public key. Use a separate
@@ -193,20 +195,36 @@ for each Secret. The type persists even after deleting all its versions.
 
 ![Upload dialog with Secret selected and instructions for encrypting an API token](docs/screenshots/en/secret.png)
 
-Grant read access to the target clients. In **Agent plan → Secret**, choose
-`api-prod-token` and set the destination to `/etc/api/token.age`. The agent installs
-the ciphertext with mode `0600`. Run the following command as the file owner to
-pass the token to an application that accepts it on standard input.
+The agent reads its private key from `/etc/infrared/age.key`. For an existing
+key at another path, set `INFRARED_AGE_KEY_FILE=/path/to/vps.key` in the environment
+of `infrared agent` or `infrared install`. With systemd, add it to
+`/etc/infrared/client.env` and restart the agent. Use a native age identity file
+without a passphrase, readable by the agent user with mode `0600` or `0400`.
+The agent uses the built-in age library and keeps the private key on the VPS.
 
-```sh
-age -d -i vps.key /etc/api/token.age | my-app --token-stdin
+Grant read access to the target clients. In **Agent plan → Secret**, choose
+`api-prod-token`, set the plaintext destination to `/etc/api/token` and enter
+`api.service` to restart the service after installation. If you previously used
+`/etc/api/token.age`, update the destination and configure the service to read
+the decrypted token directly.
+
+![Agent plan with the destination of the Secret and the systemd service to restart](docs/screenshots/en/secret-plan.png)
+
+The agent checks the ciphertext size and SHA-256, then decrypts it on the VPS.
+Once the integrity check succeeds, the agent atomically replaces the destination
+file with mode `0600`. The user running the agent owns the file. If decryption
+fails, the previous file stays in place and the service keeps running. If the
+contents and permissions already match, the agent only retries a pending restart.
+
+If `api.service` runs under a different user, you can use [systemd LoadCredential](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#LoadCredential=)
+in its unit file. The process reads the token from `$CREDENTIALS_DIRECTORY/api-token`.
+
+```ini
+[Service]
+LoadCredential=api-token:/etc/api/token
 ```
 
-The server checks the binary age header and minimum payload length. Only the
-recipient can verify the integrity of the entire file during decryption. Infrared
-reports installation of the encrypted file. The service must check that decryption
-succeeds before using the token. Keep the private key on the VPS. For rotation,
-issue a fresh token, encrypt it for the current recipients, publish a new version
+For rotation, issue a fresh token, encrypt it for the current recipients, publish a new version
 and revoke the old token at its provider. Removing read access blocks future
 downloads. Previously downloaded copies remain on the clients.
 

@@ -14,23 +14,40 @@ import (
 	"filippo.io/age"
 )
 
-func TestSecretPublication(t *testing.T) {
-	key, err := age.GenerateX25519Identity()
-	if err != nil {
-		t.Fatal(err)
-	}
+func encryptedSecret(t *testing.T, key *age.X25519Identity, payload string) []byte {
+	t.Helper()
 	var ciphertext bytes.Buffer
 	writer, err := age.Encrypt(&ciphertext, key.Recipient())
 	if err != nil {
 		t.Fatal(err)
 	}
-	payload := strings.Repeat("sample-token", 9000)
 	if _, err := io.WriteString(writer, payload); err != nil {
 		t.Fatal(err)
 	}
 	if err := writer.Close(); err != nil {
 		t.Fatal(err)
 	}
+	return ciphertext.Bytes()
+}
+
+func testIdentity(t *testing.T) *age.X25519Identity {
+	t.Helper()
+	key, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "age.key")
+	if err := os.WriteFile(path, []byte(key.String()+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("INFRARED_AGE_KEY_FILE", path)
+	return key
+}
+
+func TestSecretPublication(t *testing.T) {
+	key := testIdentity(t)
+	payload := strings.Repeat("sample-token", 9000)
+	ciphertext := encryptedSecret(t, key, payload)
 
 	s := store(t.TempDir())
 	p := testPolicy(t, map[string]clientPermissions{
@@ -51,12 +68,12 @@ func TestSecretPublication(t *testing.T) {
 		h.ServeHTTP(w, req)
 		return w.Code
 	}
-	for _, invalid := range [][]byte{[]byte("token in chiaro"), []byte("age-encryption.org/v1\n-> fake\n"), ciphertext.Bytes()[:64]} {
+	for _, invalid := range [][]byte{[]byte("token in chiaro"), []byte("age-encryption.org/v1\n-> fake\n"), ciphertext[:64]} {
 		if code := adminPut(invalid); code != http.StatusBadRequest {
 			t.Fatalf("invalid secret got %d", code)
 		}
 	}
-	if code := adminPut(ciphertext.Bytes()); code != http.StatusCreated {
+	if code := adminPut(ciphertext); code != http.StatusCreated {
 		t.Fatalf("secret upload got %d", code)
 	}
 	r, err := s.metadata("app", "1.0.0")
@@ -64,7 +81,7 @@ func TestSecretPublication(t *testing.T) {
 		t.Fatalf("secret metadata: %v, %v", r, err)
 	}
 	c := testClient(t, s)
-	dest := target{command: "install", out: filepath.Join(t.TempDir(), "app.age"), mode: 0644}
+	dest := target{command: "install", out: filepath.Join(t.TempDir(), "app.token"), mode: 0644}
 	if ok, err := c.apply(t.Context(), dest, r); err != nil || !ok {
 		t.Fatalf("install: %v, %v", ok, err)
 	}
@@ -72,14 +89,38 @@ func TestSecretPublication(t *testing.T) {
 	if err != nil || info.Mode().Perm() != 0600 {
 		t.Fatalf("secret permissions: %v, %v", info, err)
 	}
-	checkFile(t, dest.out, ciphertext.String())
-	reader, err := age.Decrypt(bytes.NewReader(ciphertext.Bytes()), key)
-	if err != nil {
+	checkFile(t, dest.out, payload)
+	checkFile(t, filepath.Join(s.path("app", r.Version), "blob"), string(ciphertext))
+	if changed, err := c.apply(t.Context(), dest, r); err != nil || changed {
+		t.Fatalf("unchanged secret: %v, %v", changed, err)
+	}
+	if err := os.WriteFile(dest.out, []byte(strings.Repeat("X", len(payload))), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if data, err := io.ReadAll(reader); err != nil || string(data) != payload {
-		t.Fatalf("secret round trip: %v", err)
+	if changed, err := c.apply(t.Context(), dest, r); err != nil || !changed {
+		t.Fatalf("repair local changes: %v, %v", changed, err)
 	}
+	checkFile(t, dest.out, payload)
+	keyPath := os.Getenv("INFRARED_AGE_KEY_FILE")
+	t.Setenv("INFRARED_AGE_KEY_FILE", filepath.Join(t.TempDir(), "missing.key"))
+	if _, err := c.apply(t.Context(), dest, r); !errors.Is(err, errSecretKey) {
+		t.Fatalf("missing key: %v", err)
+	}
+	testIdentity(t)
+	if _, err := c.apply(t.Context(), dest, r); !errors.Is(err, errSecretDecrypt) {
+		t.Fatalf("wrong key: %v", err)
+	}
+	t.Setenv("INFRARED_AGE_KEY_FILE", keyPath)
+	if err := os.Chmod(keyPath, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.apply(t.Context(), dest, r); !errors.Is(err, errSecretKey) {
+		t.Fatalf("insecure identity permissions: %v", err)
+	}
+	if err := os.Chmod(keyPath, 0600); err != nil {
+		t.Fatal(err)
+	}
+	checkFile(t, dest.out, payload)
 	dest.mode = 0755
 	if _, err := c.apply(t.Context(), dest, r); err == nil {
 		t.Fatal("allowed executable secret")
@@ -103,7 +144,10 @@ func TestSecretPublication(t *testing.T) {
 	if err := run(t.Context(), []string{"push", "-file", input, "app@1.0.1"}); err == nil {
 		t.Fatal("omitting the secret flag bypassed the component policy")
 	}
-	if err := run(t.Context(), []string{"push", "-secret", dest.out, "app@1.0.1"}); err != nil {
+	if err := os.WriteFile(input, ciphertext, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(t.Context(), []string{"push", "-secret", input, "app@1.0.1"}); err != nil {
 		t.Fatal(err)
 	}
 	next, err := s.metadata("app", "1.0.1")
@@ -132,4 +176,66 @@ func TestSecretTypeMigration(t *testing.T) {
 		t.Fatalf("converted historical public data to Secret: %v", err)
 	}
 	publishFile(t, s, "2.0.0", "updated configuration")
+}
+
+func TestAgentDecryptsBeforeActivation(t *testing.T) {
+	s := activationCLI(t, "systemctl", `
+[ "$(/bin/cat "$OUTPUT")" = "$EXPECTED" ] || exit 3
+[ -z "${INFRARED_AGE_KEY_FILE+x}" ]
+echo "$*" >> "$CALLS"
+`)
+	key := testIdentity(t)
+	dir := t.TempDir()
+	out := filepath.Join(dir, "token")
+	t.Setenv("OUTPUT", out)
+	t.Setenv("EXPECTED", "first")
+	_, handler := agentHandler(t, s, agentConfig{Builds: []buildConfig{{
+		Source: Source{Name: "app"}, Out: out, Systemd: "api.service",
+	}}})
+	server := httptest.NewServer(handler)
+	defer server.Close()
+	t.Setenv("INFRARED_URL", server.URL)
+	once := func() error { return run(t.Context(), []string{"agent", "-once"}) }
+	publish := func(version string, data []byte) {
+		t.Helper()
+		if _, err := s.publishFile(release{Name: "app", Version: version, Secret: true}, bytes.NewReader(data), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := encryptedSecret(t, key, "first")
+	publish("1.0.0", first)
+	for range 2 {
+		if err := once(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	restart := "--no-ask-password restart -- api.service\n"
+	checkFile(t, out, "first")
+	checkFile(t, os.Getenv("CALLS"), restart)
+	publish("1.0.1", encryptedSecret(t, key, "first"))
+	if err := once(); err != nil {
+		t.Fatal(err)
+	}
+	checkFile(t, os.Getenv("CALLS"), restart)
+	// Flip the final authentication tag of a multi-chunk message while
+	// retaining a valid catalog checksum for the damaged ciphertext.
+	bad := encryptedSecret(t, key, strings.Repeat("x", 100000))
+	bad[len(bad)-1] ^= 1
+	publish("1.0.2", bad)
+	if err := once(); !errors.Is(err, errSecretDecrypt) {
+		t.Fatalf("corrupted secret: %v", err)
+	}
+	checkFile(t, out, "first")
+	checkFile(t, os.Getenv("CALLS"), restart)
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("temporary files left behind: %v %v", entries, err)
+	}
+	publish("1.0.3", encryptedSecret(t, key, "second"))
+	t.Setenv("EXPECTED", "second")
+	if err := once(); err != nil {
+		t.Fatal(err)
+	}
+	checkFile(t, out, "second")
+	checkFile(t, os.Getenv("CALLS"), strings.Repeat(restart, 2))
 }

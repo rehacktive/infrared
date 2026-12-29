@@ -30,7 +30,8 @@ const usage = `Infrared • distribuzione di build, configurazioni, credenziali 
 
 Con -web o -admin-api imposta INFRARED_ADMIN_TOKEN sul server. Il database predefinito è DATA/infrared.db.
 Imposta INFRARED_URL e INFRARED_TOKEN sul client. INFRARED_PUSH_TOKEN ha precedenza per il push.
-agent resta attivo salvo -once. Gli altri comandi senza -interval effettuano un solo controllo.`
+agent resta attivo salvo -once. Gli altri comandi senza -interval effettuano un solo controllo.
+Per i Secret, agent e install leggono la chiave age da INFRARED_AGE_KEY_FILE (predefinito /etc/infrared/age.key).`
 
 func main() {
 	log.SetFlags(0)
@@ -183,7 +184,7 @@ func toolEnvironment() []string {
 	env := os.Environ()
 	filtered := env[:0]
 	for _, item := range env {
-		if !strings.HasPrefix(item, "INFRARED_TOKEN=") && !strings.HasPrefix(item, "INFRARED_PUSH_TOKEN=") && !strings.HasPrefix(item, "INFRARED_ADMIN_TOKEN=") {
+		if !strings.HasPrefix(item, "INFRARED_TOKEN=") && !strings.HasPrefix(item, "INFRARED_PUSH_TOKEN=") && !strings.HasPrefix(item, "INFRARED_ADMIN_TOKEN=") && !strings.HasPrefix(item, "INFRARED_AGE_KEY_FILE=") {
 			filtered = append(filtered, item)
 		}
 	}
