@@ -24,16 +24,20 @@ var (
 )
 
 type release struct {
-	Name    string `json:"name"`
-	Version string `json:"version"`
-	Size    int64  `json:"size"`
-	SHA256  string `json:"sha256"`
-	Image   string `json:"image,omitempty"`
-	ImageID string `json:"image_id,omitempty"`
-	Secret  bool   `json:"secret,omitempty"`
+	Name              string `json:"name"`
+	Version           string `json:"version"`
+	Size              int64  `json:"size"`
+	SHA256            string `json:"sha256"`
+	Image             string `json:"image,omitempty"`
+	ImageID           string `json:"image_id,omitempty"`
+	Secret            bool   `json:"secret,omitempty"`
+	PasswordProtected bool   `json:"password_protected,omitempty"`
 }
 
 func (r release) validate() error {
+	if r.PasswordProtected && !r.Secret {
+		return errInvalidSecret
+	}
 	if !validName.MatchString(r.Name) || !validVersion.MatchString(r.Version) {
 		return errors.New("nome o versione non validi, usa nome@1.2.3")
 	}
@@ -90,7 +94,7 @@ func (s store) stageRelease(r release, write func(io.Writer) error) (release, er
 	if err := os.MkdirAll(filepath.Dir(dest), 0750); err != nil {
 		return r, err
 	}
-	if err := checkSecretType(filepath.Dir(dest), r.Secret); err != nil && !os.IsNotExist(err) {
+	if err := checkSecretType(filepath.Dir(dest), r); err != nil && !os.IsNotExist(err) {
 		return r, err
 	}
 	if _, err := os.Stat(dest); err == nil {
@@ -136,7 +140,7 @@ func (s store) stageRelease(r release, write func(io.Writer) error) (release, er
 	if err := os.WriteFile(filepath.Join(stage, "release.json"), data, 0640); err != nil {
 		return r, err
 	}
-	if err := lockSecretType(filepath.Dir(dest), stage, r.Secret); err != nil {
+	if err := lockSecretType(filepath.Dir(dest), stage, r); err != nil {
 		return r, err
 	}
 	if err := os.Rename(stage, dest); err != nil {
@@ -192,11 +196,15 @@ func (s store) list(g clientGrant) ([]release, error) {
 			releases = append(releases, r)
 		}
 	}
+	sortReleases(releases)
+	return releases, nil
+}
+
+func sortReleases(releases []release) {
 	slices.SortFunc(releases, func(a, b release) int {
 		if a.Name != b.Name {
 			return strings.Compare(a.Name, b.Name)
 		}
 		return compareVersions(b.Version, a.Version)
 	})
-	return releases, nil
 }

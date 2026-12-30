@@ -9,7 +9,7 @@ import (
 	"net/http"
 )
 
-//go:embed web/index.html web/admin.css web/i18n.js web/admin.js web/releases.js web/status.js web/install.js
+//go:embed web/index.html web/admin.css web/i18n.js web/admin.js web/releases.js web/status.js web/install.js web/age-worker.js
 var adminAssets embed.FS
 
 type adminChange struct {
@@ -28,15 +28,16 @@ type adminSnapshot struct {
 	Token    string                       `json:"token,omitempty"`
 }
 
-func (s store) adminHandler(p accessPolicy) http.Handler {
+func (s repository) adminHandler(p accessPolicy) http.Handler {
 	mux := http.NewServeMux()
 	if p.web {
 		for path, file := range map[string]string{
 			"/admin/{$}": "index.html", "/admin/admin.css": "admin.css",
 			"/admin/admin.js": "admin.js", "/admin/releases.js": "releases.js",
-			"/admin/status.js":  "status.js",
-			"/admin/i18n.js":    "i18n.js",
-			"/admin/install.js": "install.js",
+			"/admin/status.js":     "status.js",
+			"/admin/i18n.js":       "i18n.js",
+			"/admin/install.js":    "install.js",
+			"/admin/age-worker.js": "age-worker.js",
 		} {
 			mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
 				http.ServeFileFS(w, r, adminAssets, "web/"+file)
@@ -86,6 +87,23 @@ func (s store) adminHandler(p accessPolicy) http.Handler {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
+			if change.Config != nil {
+				err = s.checkPlanSecrets(r.Context(), *change.Config)
+			}
+			if err == nil {
+				for _, client := range change.imported {
+					if err = s.checkPlanSecrets(r.Context(), client.Config); err != nil {
+						break
+					}
+				}
+			}
+			if err != nil {
+				if storageFailure(w, err) {
+					return
+				}
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
 		}
 		state, err := p.snapshot(r.Context(), r.Header.Get("If-Match"), change)
 		if err != nil {
@@ -104,7 +122,7 @@ func (s store) adminHandler(p accessPolicy) http.Handler {
 		if change != nil {
 			log.Printf("admin: %s %s", change.Action, change.Name)
 		} else {
-			releases, err := s.list(clientGrant{fullCatalog: true})
+			releases, err := s.catalogFor(r.Context(), clientGrant{fullCatalog: true})
 			if err != nil {
 				log.Print(err)
 				http.Error(w, "Catalogo non disponibile.", http.StatusServiceUnavailable)
@@ -116,6 +134,8 @@ func (s store) adminHandler(p accessPolicy) http.Handler {
 					kind := "Build"
 					if release.Image != "" {
 						kind = "Docker"
+					} else if release.PasswordProtected {
+						kind = "Password"
 					} else if release.Secret {
 						kind = "Secret"
 					}

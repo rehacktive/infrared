@@ -58,9 +58,9 @@ func describeReleases(all []release, clients map[string]clientPermissions) []rel
 	return out
 }
 
-func (s store) releaseRoutes(mux *http.ServeMux, p accessPolicy) {
+func (s repository) releaseRoutes(mux *http.ServeMux, p accessPolicy) {
 	mux.HandleFunc("GET /admin/api/releases", func(w http.ResponseWriter, r *http.Request) {
-		all, err := s.list(clientGrant{fullCatalog: true})
+		all, err := s.catalogFor(r.Context(), clientGrant{fullCatalog: true})
 		if err != nil {
 			log.Print(err)
 			http.Error(w, "Catalogo non disponibile.", http.StatusServiceUnavailable)
@@ -104,12 +104,15 @@ func (s store) releaseRoutes(mux *http.ServeMux, p accessPolicy) {
 			return
 		}
 		w.Header().Del("ETag")
+		if item.PasswordProtected {
+			http.Error(w, errManualSecret.Error(), http.StatusBadRequest)
+			return
+		}
 		if item.SHA256 != selection.SHA256 {
 			http.Error(w, "Release cambiata. Ricarica il catalogo.", http.StatusPreconditionFailed)
 			return
 		}
-		info, err := os.Lstat(filepath.Join(s.path(item.Name, item.Version), "blob"))
-		if err != nil || !info.Mode().IsRegular() || info.Size() != item.Size {
+		if !s.available(r.Context(), item) {
 			http.Error(w, "File della versione non disponibile.", http.StatusConflict)
 			return
 		}
@@ -132,17 +135,6 @@ func (s store) releaseRoutes(mux *http.ServeMux, p accessPolicy) {
 		if !ok {
 			return
 		}
-		f, err := os.Open(filepath.Join(s.path(item.Name, item.Version), "blob"))
-		if err != nil {
-			http.NotFound(w, r)
-			return
-		}
-		defer f.Close()
-		info, err := f.Stat()
-		if err != nil || !info.Mode().IsRegular() || info.Size() != item.Size {
-			http.Error(w, "File non disponibile.", http.StatusConflict)
-			return
-		}
 		filename := item.Name + "-" + item.Version
 		if item.Image != "" {
 			filename += ".tar"
@@ -151,7 +143,7 @@ func (s store) releaseRoutes(mux *http.ServeMux, p accessPolicy) {
 		}
 		w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
 		w.Header().Set("Content-Type", "application/octet-stream")
-		http.ServeContent(w, r, filename, info.ModTime(), f)
+		s.serveBlob(w, r, item)
 	})
 	mux.HandleFunc("DELETE "+path, func(w http.ResponseWriter, r *http.Request) {
 		deletes.Lock()
@@ -164,9 +156,9 @@ func (s store) releaseRoutes(mux *http.ServeMux, p accessPolicy) {
 			http.Error(w, "Release cambiata. Ricarica il catalogo.", http.StatusPreconditionFailed)
 			return
 		}
-		if err := s.removeRelease(item); err != nil {
+		if err := s.deleteRelease(r.Context(), item); err != nil {
 			log.Print(err)
-			http.Error(w, "Eliminazione non riuscita. Verifica la directory della release.", http.StatusConflict)
+			http.Error(w, "Eliminazione non riuscita. Verifica l’archivio della release.", http.StatusConflict)
 			return
 		}
 		log.Printf("admin: eliminata %s@%s", item.Name, item.Version)
@@ -174,23 +166,17 @@ func (s store) releaseRoutes(mux *http.ServeMux, p accessPolicy) {
 	})
 }
 
-func (s store) adminRelease(w http.ResponseWriter, req *http.Request) (release, bool) {
+func (s repository) adminRelease(w http.ResponseWriter, req *http.Request) (release, bool) {
 	name, version := req.PathValue("name"), req.PathValue("version")
 	if !validName.MatchString(name) || !validVersion.MatchString(version) {
 		http.NotFound(w, req)
 		return release{}, false
 	}
-	dir := s.path(name, version)
-	for _, path := range []string{filepath.Dir(dir), dir, filepath.Join(dir, "release.json"), filepath.Join(dir, "blob")} {
-		fi, err := os.Lstat(path)
-		if err != nil || fi.Mode()&os.ModeSymlink != 0 {
-			http.NotFound(w, req)
-			return release{}, false
-		}
-	}
-	r, err := s.metadata(name, version)
+	r, err := s.lookupRelease(req.Context(), name, version)
 	if err != nil {
-		http.NotFound(w, req)
+		if !storageFailure(w, err) {
+			http.NotFound(w, req)
+		}
 		return release{}, false
 	}
 	w.Header().Set("ETag", `"`+r.SHA256+`"`)

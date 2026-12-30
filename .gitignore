@@ -1,4 +1,5 @@
 /infrared
+/scripts/age/node_modules/
 /data/
 /clients.yaml
 /client.yaml

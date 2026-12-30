@@ -4,8 +4,8 @@
 
 Infrared distributes builds, configuration files, encrypted secrets and Docker
 images to Linux and macOS machines with one Go binary. The web console and agents use the server API. SQLite stores clients,
-token hashes, permissions and deployment plans. Release files stay in the directory
-selected with `-data`.
+token hashes, permissions and deployment plans. Store releases on local disk with
+`-data` or in a private S3 bucket with `-s3-bucket`.
 
 ## Try it locally
 
@@ -68,6 +68,46 @@ on each VPS. Grant agents only the privileges they need.
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o infrared-linux-amd64 .
 infrared serve -web -data /srv/infrared -listen :8443 -cert /etc/infrared/fullchain.pem -key /etc/infrared/key.pem
 ```
+
+### Store releases on S3
+
+The default release directory is `./data`. To use S3, create a private bucket and
+reserve a prefix for Infrared. Configure the region and credentials on the server
+using an IAM role, AWS profile or environment variables supported by the
+[AWS SDK for Go](https://docs.aws.amazon.com/sdk-for-go/v2/developer-guide/configure-gosdk.html).
+
+```sh
+export AWS_REGION=eu-west-1
+infrared serve -web -data /srv/infrared -s3-bucket example-infrared -s3-prefix prod
+```
+
+Upload through the console or use `infrared push` as usual. The server checks
+permissions and streams downloads from S3. Agents only need their Infrared
+token. To publish directly from a machine with bucket access, use the same S3
+options.
+
+```sh
+infrared publish -s3-bucket example-infrared -s3-prefix prod -file ./dist/api api-linux-amd64@1.2.0
+```
+
+For a compatible provider, add `-s3-endpoint https://s3.example.org` and
+`-s3-path-style` if the provider puts the bucket name in the path. Set
+`-s3-region` to override the region. Endpoints require HTTPS except on
+loopback. The service must support [conditional writes](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html)
+including multipart completion, and conditional deletes with `If-Match`.
+
+- Grant `s3:ListBucket` on the bucket and `s3:GetObject`, `s3:PutObject`,
+  `s3:DeleteObject` and `s3:AbortMultipartUpload` on objects under the prefix.
+- The example stores the file at `prod/api-linux-amd64/1.2.0/blob` with release
+  metadata attached to the object. Preserve `prod/api-linux-amd64/.infrared-type`
+  too. It records the component type even after all versions are deleted.
+  Secret payloads arrive encrypted.
+- SQLite stays under `-data` or at `-db`. Back up both the database and S3 prefix,
+  including object metadata. The server stages each upload in temporary storage
+  during validation. Allow enough space in `TMPDIR` for concurrent uploads.
+- Each server uses one release store. Enabling S3 displays the catalog under
+  the chosen prefix. Existing local releases stay on disk. Republish them with
+  their original names and versions to make them available on S3.
 
 ## Permissions and deployment plans
 
@@ -167,18 +207,72 @@ name the component `api-config`. Grant the client read access, then select
 **Executable** unchecked. To restart the service after a change, enter
 `api.service` in the systemd field.
 
-For tokens, API keys or configuration files containing credentials, choose
-**Secret**. Encrypt the file locally with [age](https://github.com/FiloSottile/age)
-before publishing. On each VPS, create the `/etc/infrared` directory and generate
-a separate identity. Ensure the agent user can read the private key. Give the
-publisher the public key printed by the command and verify it together.
+For tokens, API keys and configuration files containing credentials, choose a
+**Secret** mode. The browser or CLI encrypts the file with [age](https://github.com/FiloSottile/age)
+before upload. The server stores ciphertext. Each component keeps its original mode
+across versions. Use a new name to change modes.
+
+#### Password Secrets for manual downloads
+
+In **Files and versions → Upload file**, choose **Secret · Password**. Select a
+plaintext file, enter a component name and version, choose a long, unique password,
+confirm it and click **Publish**. The browser encrypts the file locally. Use HTTPS
+or localhost for browser encryption.
+
+![Uploading a password-protected Secret with password confirmation](docs/screenshots/en/password.png)
+
+Click the download icon on a version, enter that version’s password and choose
+**Decrypt and download**. The browser saves plaintext after checking file integrity.
+Protect your download directory. Share the password over a separate channel.
+
+![Entering the password to decrypt and download the file locally](docs/screenshots/en/decrypt.png)
+
+From the CLI, use a token with write access to push and one with read access to
+download. Both commands prompt for the password in the terminal with echo disabled.
+Uploads also require confirmation.
 
 ```sh
-umask 077
-age-keygen -o /etc/infrared/age.key
+infrared push -secret token.txt -password support-token@1.0.0
+infrared download -out ./token.txt support-token@1.0.0
 ```
 
-On the publishing machine, set `VPS_RECIPIENT` to that public key. Use a separate
+Omit `@1.0.0` to download the latest version. The CLI writes the result with
+mode `0600` and preserves the destination if the password is wrong or the file
+is damaged. For local publication use `infrared publish -data /srv/infrared -secret token.txt -password support-token@1.0.0`.
+
+The console and CLI use binary age with scrypt. The password stays on your device.
+Infrared cannot recover a lost password. Read access grants access to the
+encrypted file. Password Secrets support manual downloads only. Agent plans and
+installation requests exclude them. For API uploads send ciphertext with
+`X-Infrared-Type: secret-password`. The catalog marks these releases with
+`"secret": true` and `"password_protected": true`.
+
+#### VPS key Secrets for automatic updates
+
+1. Create a client for each VPS with its own token. In **Permissions**, grant read
+   access to the component, for example `api-prod-token`. You can add the name before
+   publishing the first version.
+2. Start `infrared agent` on each VPS with `INFRARED_URL` and `INFRARED_TOKEN`.
+   On first startup it generates an age key pair and registers only its public key
+   with the server. Running `infrared agent -once` also registers a key with an empty plan.
+3. Open **Clients → Status → Public age key**. Check the key against the one printed
+   in the agent logs, particularly after reinstalling a machine.
+4. Open **Files and versions → Upload file → Secret · VPS keys**. Enter the component
+   name and version. Check the target VPSs and select the plaintext file. Offline
+   VPSs with registered keys and read access are eligible. Use the refresh button
+   to pick up newly started agents.
+
+![Selecting two VPSs using public age keys registered by the agents](docs/screenshots/en/secret.png)
+
+The browser checks the selected keys and permissions again before encrypting
+locally and publishing. Review the selection if any key or permission changes.
+The recipients apply to this version. Permissions control ciphertext downloads.
+The agent plan determines the destination and service restart.
+
+Open **Add other public keys** to include external recipients. For a file already
+encrypted in binary age format, leave both the selection and extra keys empty.
+
+To encrypt from the CLI, set `VPS_RECIPIENT` to the public key. Use a separate
 `-r` argument for each additional recipient. With write access to `api-prod-token`,
 run the following commands.
 
@@ -187,22 +281,27 @@ age -r "$VPS_RECIPIENT" -o token.age token.txt
 infrared push -secret token.age api-prod-token@1.0.0
 ```
 
-Alternatively, upload `token.age` in **Files and versions → Upload file → Secret**
+Alternatively, upload `token.age` in **Files and versions → Upload file → Secret · VPS keys**
 or run `infrared publish -data /srv/infrared -secret token.age api-prod-token@1.0.0`
 on the server. Both upload APIs accept `X-Infrared-Type: secret`. The catalog
 marks these releases with `"secret": true`. Reserve a separate component name
 for each Secret. The type persists even after deleting all its versions.
 
-![Upload dialog with Secret selected and instructions for encrypting an API token](docs/screenshots/en/secret.png)
+**Private key storage and VPS replacement.** The agent reuses an existing
+`/etc/infrared/age.key`. On first startup as root, it creates the key there with
+mode `0600`. If that file is missing and the agent runs as a regular user, the
+default location is the user's configuration directory, typically
+`~/.config/infrared/age.key` on Linux. To choose a persistent path, set
+`INFRARED_AGE_KEY_FILE=/path/to/vps.key` in `/etc/infrared/client.env`. Use a native
+age identity without a passphrase and with mode `0600` or `0400`. Keep a private
+backup for recovery. Give each VPS a distinct identity.
 
-The agent reads its private key from `/etc/infrared/age.key`. For an existing
-key at another path, set `INFRARED_AGE_KEY_FILE=/path/to/vps.key` in the environment
-of `infrared agent` or `infrared install`. With systemd, add it to
-`/etc/infrared/client.env` and restart the agent. Use a native age identity file
-without a passphrase, readable by the agent user with mode `0600` or `0400`.
-The agent uses the built-in age library and keeps the private key on the VPS.
+The server pins the first registered key to the client. To replace it, choose
+**Rotate token**, set the new token on the VPS and restart the agent.
+When the key changes, publish a new version encrypted for the new recipients.
+Existing releases still require the original private keys.
 
-Grant read access to the target clients. In **Agent plan → Secret**, choose
+In **Agent plan → Secret**, choose
 `api-prod-token`, set the plaintext destination to `/etc/api/token` and enter
 `api.service` to restart the service after installation. If you previously used
 `/etc/api/token.age`, update the destination and configure the service to read
@@ -258,7 +357,7 @@ requests have a 1 MiB body limit. File uploads use `-max-push-bytes`.
 | Method and path | Token | Operation |
 |---|---|---|
 | `GET /admin/api/clients` | Admin | Clients, permissions, plans, catalog and revision |
-| `GET /admin/api/status` | Admin | Client activity, versions, errors and manual updates with Unix timestamps in milliseconds |
+| `GET /admin/api/status` | Admin | Client activity, registered `age_public_key`, installed versions, errors and manual updates |
 | `POST /admin/api/clients/{name}/updates/{component}` | Admin | Update one component with an optional version, returns `202` and the current `ETag` |
 | `POST /v1/updates/next` | Client | Wait up to 25 seconds for a request for the current plan (`X-Infrared-Plan`) |
 | `POST /v1/status` | Client | Report a check or update result for the authenticated client |
@@ -270,6 +369,7 @@ requests have a 1 MiB body limit. File uploads use `-max-push-bytes`.
 | `POST /admin/api/releases/{name}/{version}/install` | Admin | Pin the release and request installation on the selected clients |
 | `PUT /admin/api/releases/{name}/{version}` | Admin | Upload a file or encrypted Secret |
 | `DELETE /admin/api/releases/{name}/{version}` | Admin | Delete a version |
+| `POST /v1/age-key` | Client | Register `{"age_public_key":"age1…"}` for the authenticated client. Returns `204` for the same key and `409` for a different one |
 | `GET /v1/config` | Client | Only the plan associated with this token |
 | `GET /v1/releases` | Client | Filtered catalog |
 | `GET /v1/files/{name}/{version}` | Client | Download |
@@ -503,6 +603,17 @@ journalctl -u infrared-agent.service -f
 
 After changing the environment, run `systemctl restart infrared-agent.service`.
 
+### Rebuild the browser age library
+
+The Go binary embeds `web/age-worker.js`. After changing `scripts/age/worker.js`,
+rebuild the worker with Node.js and npm from the repository root.
+
+```sh
+npm ci --prefix scripts/age
+npm --prefix scripts/age run build
+go build .
+```
+
 ## Run the tests
 
 ```sh
@@ -514,3 +625,10 @@ The tests use temporary servers on localhost and isolated directories. They cove
 authentication, version selection, interrupted writes, repeated installations,
 rollback, corrupted downloads, periodic checks, YAML import, SQLite persistence, concurrent updates,
 partial failures, selective restarts, and rejection of invalid self-updates.
+
+The integration test expects an isolated local S3 service with an existing
+`infrared-test` bucket and dummy access and secret keys both set to `test`.
+
+```sh
+INFRARED_TEST_S3_ENDPOINT=http://127.0.0.1:9000 go test -race -run TestS3 -count=1 .
+```

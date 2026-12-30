@@ -14,6 +14,7 @@ import (
 )
 
 type accessPolicy struct {
+	s3        *s3Store
 	signals   *updateSignals
 	db        *sql.DB
 	adminHash string

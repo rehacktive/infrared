@@ -12,6 +12,7 @@ byId("host").textContent = location.host;
 // Refresh generated labels without rebuilding the form or discarding edits.
 function refreshLanguage() {
   if (!byId("library").hidden) renderFiles();
+  if (byId("upload").open) renderRecipients();
   if (byId("dashboard").hidden) return;
   clientList();
   if (!byId("identity").hidden) {
@@ -89,9 +90,9 @@ function addRow(name, client) {
   const badge = document.createElement("small");
   const kind = Object.hasOwn(catalog, name) ? catalog[name] : "";
   badge.className = kind;
-  if (kind === "Docker" || kind === "Secret") badge.textContent = kind;
+  if (kind === "Docker") badge.textContent = kind;
   else {
-    badge.dataset.i18n = kind ? "file" : "unpublished";
+    badge.dataset.i18n = kind === "Password" ? "secretPassword" : kind === "Secret" ? "secretVPS" : kind ? "file" : "unpublished";
     badge.textContent = tr(badge.dataset.i18n);
   }
   label.append(badge);
@@ -328,7 +329,7 @@ async function loadPlanVersions() {
 function updateVersionList(field) {
   const name = field.querySelector("[name=component]").value;
   const image = field.dataset.kind === "images";
-  const items = planReleases.filter(r => r.name === name && Boolean(r.image) === image);
+  const items = planReleases.filter(r => r.name === name && !r.password_protected && Boolean(r.image) === image);
   field.querySelector("datalist").replaceChildren(...items.map(r =>
     new Option([r.image, r.latest && tr("latest")].filter(Boolean).join(" · "), r.version)));
 }
@@ -338,7 +339,7 @@ function updateChoices(field, current) {
   const kind = field.dataset.type;
   const names = checked("read").filter(name => catalog[name] === kind ||
     (kind !== "Secret" && !Object.hasOwn(catalog, name)));
-  if (current && !names.includes(current)) names.unshift(current);
+  if (current && catalog[current] !== "Password" && !names.includes(current)) names.unshift(current);
   select.replaceChildren(new Option(tr("selectComponent"), ""));
   select.options[0].dataset.i18n = "selectComponent";
   for (const name of names) select.add(new Option(name, name));

@@ -19,7 +19,7 @@ function resetActivity() {
   byId("manualDialog").close();
   activityRequest?.abort();
   activityRequest = activityData = null;
-  for (const id of ["presence", "lastSeen", "installed", "errorHistory", "activityError"]) {
+  for (const id of ["presence", "lastSeen", "clientPublicKey", "installed", "errorHistory", "activityError"]) {
     byId(id).replaceChildren();
   }
 }
@@ -58,6 +58,7 @@ function renderActivity() {
   clientPresence(byId("presence"));
   byId("lastSeen").textContent = state?.seen ? tr("lastSeen", absoluteTime(state.seen)) :
     activityData ? tr("waitingForClient") : "";
+  byId("clientPublicKey").textContent = state?.age_public_key || tr("keyPending");
   const installed = byId("installed");
   installed.replaceChildren();
   const errors = byId("errorHistory");
@@ -87,7 +88,7 @@ function renderActivity() {
       const row = body.insertRow();
       const title = row.insertCell();
       title.textContent = name;
-      const description = catalog[name] === "Secret" ? tr("secret") : kinds[update?.kind || kind] || tr("file");
+      const description = catalog[name] === "Password" ? tr("secretPassword") : catalog[name] === "Secret" ? tr("secretVPS") : kinds[update?.kind || kind] || tr("file");
       const target = plan ? (plan.version ? tr("pinned", plan.version) : tr("latestVersion")) : kind === "self-update" && config.self_update ? tr("latestVersion") : "";
       title.append(element("span", description + (target ? " · " + target : " · " + tr("outsidePlan")), "reportSub"));
       const version = row.insertCell();
@@ -99,7 +100,7 @@ function renderActivity() {
       const result = row.insertCell();
       result.dataset.label = tr("lastCheck");
       const action = row.insertCell();
-      if (plan) {
+      if (plan && catalog[name] !== "Password") {
         const manual = state?.manual?.find(m => m.component === name);
         renderUpdateAction(action, name, plan, manual, kind, update?.installed);
       }
@@ -182,7 +183,7 @@ async function showManualDialog(client, component, plan, kind, installed) {
     const response = await releaseRequest("api/releases");
     const catalog = await response.json();
     if (!dialog.open || select.firstChild !== loading) return;
-    const items = catalog.filter(r => r.name === component && Boolean(r.image) === (kind === "load"));
+    const items = catalog.filter(r => r.name === component && !r.password_protected && Boolean(r.image) === (kind === "load"));
     const latest = items.find(r => r.latest);
     select.replaceChildren();
     if (!items.length) {

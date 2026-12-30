@@ -40,7 +40,7 @@ func (c *client) push(ctx context.Context, s store, r release) error {
 	req.Header.Set("Content-Type", "application/octet-stream")
 	req.Header.Set("X-Infrared-SHA256", r.SHA256)
 	if r.Secret {
-		req.Header.Set("X-Infrared-Type", "secret")
+		req.Header.Set("X-Infrared-Type", r.componentType())
 	}
 	if r.Image != "" {
 		req.Header.Set("X-Infrared-Image", r.Image)
@@ -64,7 +64,7 @@ func (c *client) push(ctx context.Context, s store, r release) error {
 	return nil
 }
 
-func (s store) receive(w http.ResponseWriter, req *http.Request, publisher string, limit int64) {
+func (s repository) receive(w http.ResponseWriter, req *http.Request, publisher string, limit int64) {
 	if req.ContentLength < 0 {
 		http.Error(w, "Content-Length obbligatorio", http.StatusLengthRequired)
 		return
@@ -85,17 +85,19 @@ func (s store) receive(w http.ResponseWriter, req *http.Request, publisher strin
 	s.saveUpload(w, req, publisher, limit, r)
 }
 
-func (s store) saveUpload(w http.ResponseWriter, req *http.Request, publisher string, limit int64, r release) {
+func (s repository) saveUpload(w http.ResponseWriter, req *http.Request, publisher string, limit int64, r release) {
 	switch req.Header.Get("X-Infrared-Type") {
 	case "", "file":
 	case "secret":
 		r.Secret = true
+	case "secret-password":
+		r.Secret, r.PasswordProtected = true, true
 	default:
 		http.Error(w, "Tipo di file non valido.", http.StatusBadRequest)
 		return
 	}
 	body := http.MaxBytesReader(w, req.Body, limit)
-	saved, err := s.publishFile(r, body, func(n int64) error {
+	saved, err := s.upload(req.Context(), r, body, func(n int64) error {
 		if n != req.ContentLength {
 			return io.ErrUnexpectedEOF
 		}

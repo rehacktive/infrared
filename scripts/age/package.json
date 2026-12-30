@@ -1,0 +1,14 @@
+{
+  "name": "infrared-age-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.js"
+  },
+  "dependencies": {
+    "age-encryption": "0.4.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
+  }
+}

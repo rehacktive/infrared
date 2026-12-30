@@ -15,6 +15,7 @@ function resetLibrary() {
   byId("files").replaceChildren();
   byId("metadata").replaceChildren();
   byId("upload").close();
+  byId("decryptDialog").close();
   byId("uploadForm").reset();
   byId("buildFile").onchange();
   byId("releaseDialog").close();
@@ -79,7 +80,7 @@ function fileAction(icon, text, item, handler) {
 }
 
 function fileLabel(item) {
-  return item.image || tr(item.secret ? "secret" : "file");
+  return item.image || tr(item.password_protected ? "secretPassword" : item.secret ? "secretVPS" : "file");
 }
 
 function renderFiles() {
@@ -154,15 +155,18 @@ function releaseRow(item) {
   version.append(element("strong", item.version));
   if (item.latest) version.append(element("small", tr("latest")));
   const type = element("div", fileLabel(item), item.secret ? "secretTag" : item.image ? "imageTag" : "buildTag");
-  type.title = tr(item.secret ? "secretHint" : item.image ? "dockerImage" : "fileExamples");
+  type.title = tr(item.password_protected ? "passwordHint" : item.secret ? "secretHint" : item.image ? "dockerImage" : "fileExamples");
   const size = element("span", formatSize(item.size), "fileSize");
   const hash = element("code", item.sha256.slice(0, 12) + "…");
   hash.title = "SHA-256 " + item.sha256;
   const actions = element("div", "", "bar rowActions");
-  const install = fileAction("", tr("install"), item, openInstall);
-  install.className = "updateNow";
-  actions.append(install, fileAction("", tr("details"), item, r => showRelease(r, false)),
-    fileAction("download", tr("download"), item, downloadFile),
+  if (!item.password_protected) {
+    const install = fileAction("", tr("install"), item, openInstall);
+    install.className = "updateNow";
+    actions.append(install);
+  }
+  actions.append(fileAction("", tr("details"), item, r => showRelease(r, false)),
+    fileAction("download", tr(item.password_protected ? "decryptDownload" : "download"), item, downloadFile),
     fileAction("trash", tr("delete"), item, r => showRelease(r, true)));
   row.append(version, type, size, hash, actions);
   return row;
@@ -243,23 +247,65 @@ function showRelease(item, deleting) {
   byId("releaseDialog").showModal();
 }
 
+// Keep passphrases and plaintext in this browser. scrypt runs off the UI thread.
+async function localAge(action, file, password, recipients) {
+  if (!window.isSecureContext || !window.Worker) throw new Error(tr("cryptoUnavailable"));
+  const worker = new Worker("age-worker.js");
+  const {signal} = librarySession;
+  try {
+    return await new Promise((resolve, reject) => {
+      const fail = () => reject(new Error(tr(action === "decrypt" ? "passwordFailed" : "encryptFailed")));
+      worker.onerror = fail;
+      worker.onmessage = ({data}) => data ? resolve(new Blob([data])) : fail();
+      signal.onabort = () => reject(signal.reason);
+      worker.postMessage({action, file, password, recipients});
+    });
+  } finally {
+    signal.onabort = null;
+    worker.terminate();
+  }
+}
+
+function openDecrypt(item) {
+  const dialog = byId("decryptDialog");
+  const form = byId("decryptForm");
+  byId("decryptRef").textContent = item.name + "@" + item.version;
+  byId("decryptError").textContent = "";
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const password = byId("downloadPassword").value;
+    if (!password) {
+      byId("decryptError").textContent = tr("missingPassword");
+      return;
+    }
+    byId("decryptError").textContent = "";
+    form.reset();
+    form.inert = true;
+    try {
+      await saveRelease(item, password);
+      dialog.close();
+    } catch (error) {
+      if (dialog.open) byId("decryptError").textContent = error.name === "AbortError" ? "" : diagnostic(error);
+    } finally {
+      form.inert = false;
+      if (dialog.open) byId("downloadPassword").focus();
+    }
+  };
+  dialog.showModal();
+}
+
+byId("decryptCancel").onclick = () => byId("decryptDialog").close();
+byId("decryptDialog").onclose = () => {
+  byId("decryptForm").reset();
+  byId("decryptForm").onsubmit = null;
+};
+byId("decryptDialog").oncancel = event => { if (byId("decryptForm").inert) event.preventDefault(); };
+
 async function downloadFile(item, button) {
-  const filename = item.name + "-" + item.version + (item.secret ? ".age" : item.image ? ".tar" : "");
+  if (item.password_protected) return openDecrypt(item);
   button.disabled = true;
   try {
-    const handle = window.showSaveFilePicker ? await window.showSaveFilePicker({suggestedName: filename}) : null;
-    fileNotice("downloading", filename);
-    const response = await releaseRequest(releaseURL(item), {headers: {"If-Match": '"' + item.sha256 + '"'}});
-    if (handle) {
-      await response.body.pipeTo(await handle.createWritable());
-    } else {
-      const link = document.createElement("a");
-      link.href = URL.createObjectURL(await response.blob());
-      link.download = filename;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(link.href), 60000);
-    }
-    fileNotice("downloaded", filename);
+    await saveRelease(item);
   } catch (error) {
     reportFailure(error);
   } finally {
@@ -267,19 +313,154 @@ async function downloadFile(item, button) {
   }
 }
 
+async function saveRelease(item, password) {
+  const filename = item.name + "-" + item.version + (item.password_protected ? "" : item.secret ? ".age" : item.image ? ".tar" : "");
+    const handle = window.showSaveFilePicker ? await window.showSaveFilePicker({suggestedName: filename}) : null;
+  fileNotice("downloading", filename);
+  try {
+    const response = await releaseRequest(releaseURL(item), {headers: {"If-Match": '"' + item.sha256 + '"'}});
+    if (handle && !item.password_protected) {
+      await response.body.pipeTo(await handle.createWritable());
+    } else {
+      let blob = await response.blob();
+      if (item.password_protected) blob = await localAge("decrypt", blob, password);
+      if (handle) {
+        await blob.stream().pipeTo(await handle.createWritable());
+      } else {
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(blob);
+        link.download = filename;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+      }
+    }
+    fileNotice("downloaded", filename);
+  } catch (error) {
+    fileNotice("");
+    throw error;
+  }
+}
+
 byId("buildFile").onchange = () => {
   byId("fileName").textContent = byId("buildFile").files[0]?.name || tr("noFile");
 };
 
+function uploadKind(item) {
+  if (item.password_protected) return "secret-password";
+  return item.secret ? "secret" : "file";
+}
+
+// A registration is tied to the client token. Never carry a selection over
+// to a different key, even if the client name is reused.
+let recipientDirectory = null;
+const selectedRecipients = new Map();
+
+async function loadRecipients() {
+  const request = {};
+  recipientDirectory = request;
+  byId("refreshRecipients").disabled = true;
+  renderRecipients();
+  try {
+    const [snapshot, status] = await Promise.all(["api/clients", "api/status"].map(async path =>
+      (await releaseRequest(path)).json()));
+    if (recipientDirectory !== request) return;
+    request.clients = snapshot.clients;
+    request.status = status.clients;
+  } catch (error) {
+    if (recipientDirectory !== request) return;
+    request.error = error;
+  }
+  byId("refreshRecipients").disabled = false;
+  renderRecipients();
+}
+
+function renderRecipients() {
+  if (byId("publicKeys").hidden || !recipientDirectory) return;
+  const {clients, status, error} = recipientDirectory;
+  const list = byId("recipientList");
+  const count = byId("recipientCount");
+  const name = byId("buildName").value.trim();
+  list.replaceChildren();
+  count.textContent = "";
+  if (error || !clients) {
+    list.append(element("p", error ? diagnostic(error) : tr("loadingClients"), error ? "error" : ""));
+    return;
+  }
+  const eligible = client => clients[client]?.read?.includes(name) && status[client]?.age_public_key;
+  for (const [client, key] of selectedRecipients) {
+    if (key !== eligible(client)) {
+      selectedRecipients.delete(client);
+      byId("uploadError").textContent = tr("recipientChanged");
+    }
+  }
+  const names = Object.keys(clients).sort();
+  names.sort((a, b) => Number(Boolean(eligible(b))) - Number(Boolean(eligible(a))));
+  if (!names.length) list.append(element("p", tr("missingAgentKeys")));
+  const updateCount = () => { count.textContent = tr("recipientCount", selectedRecipients.size); };
+  for (const client of names) {
+    const key = status[client]?.age_public_key;
+    const row = element("label", "", "installRow");
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.disabled = !eligible(client);
+    box.checked = selectedRecipients.has(client);
+    box.onchange = () => {
+      if (box.checked) selectedRecipients.set(client, key);
+      else selectedRecipients.delete(client);
+      updateCount();
+      byId("uploadError").textContent = "";
+    };
+    const label = element("span", client);
+    if (key) {
+      const shortKey = element("small", key.slice(0, 12) + "…" + key.slice(-7), "reportSub");
+      shortKey.title = key;
+      label.append(shortKey);
+    }
+    let note = status[client]?.online ? "Online" : "Offline";
+    if (!key) note = tr("keyPending");
+    else if (!name) note = tr("enterRecipientName");
+    else if (box.disabled) note = tr("noRead");
+    row.classList.toggle("unavailable", box.disabled);
+    row.append(box, label, element("small", note, "keyState"));
+    list.append(row);
+  }
+  updateCount();
+}
+
+byId("refreshRecipients").onclick = loadRecipients;
+
 function updateUploadType() {
   const existing = releases.find(r => r.name === byId("buildName").value.trim());
   const type = byId("uploadType");
-  if (existing?.secret) type.value = "secret";
-  type.disabled = Boolean(existing) && type.value === (existing.secret ? "secret" : "file");
-  byId("secretHint").hidden = type.value !== "secret";
-  byId("buildFile").accept = type.value === "secret" ? ".age" : "";
+  if (existing?.secret) type.value = uploadKind(existing);
+  type.disabled = Boolean(existing) && type.value === uploadKind(existing);
+  const manual = type.value === "secret-password";
+  const vps = type.value === "secret";
+  byId("secretHint").hidden = !manual && !vps;
+  byId("secretHint").dataset.i18n = manual ? "passwordHint" : "secretHint";
+  byId("secretHint").textContent = tr(byId("secretHint").dataset.i18n);
+  byId("passwordFields").hidden = !manual;
+  byId("publicKeys").hidden = !vps;
+  byId("upload").classList.toggle("vpsUpload", vps);
+  if (!manual) byId("uploadPassword").value = byId("repeatPassword").value = "";
   byId("uploadError").textContent = "";
+  if (vps) {
+    if (recipientDirectory) renderRecipients();
+    else loadRecipients();
+  } else {
+    selectedRecipients.clear();
+    byId("recipients").value = "";
+  }
 }
+
+byId("upload").onclose = () => {
+  recipientDirectory = null;
+  selectedRecipients.clear();
+  byId("recipientList").replaceChildren();
+  byId("extraRecipients").open = false;
+  byId("uploadForm").reset();
+  byId("buildFile").onchange();
+};
 
 byId("uploadType").onchange = byId("buildName").oninput = updateUploadType;
 
@@ -308,20 +489,44 @@ byId("uploadForm").onsubmit = async event => {
   try {
     const type = byId("uploadType").value;
     const known = releases.find(item => item.name === name);
-    if (known && Boolean(known.secret) !== (type === "secret")) {
+    if (known && uploadKind(known) !== type) {
       byId("uploadError").textContent = tr("incompatibleType");
       return;
     }
-    if (type === "secret") {
-      // Check locally before sending any bytes. The server parses the full header.
-      const intro = "age-encryption.org/v1\n-> ";
-      if (await file.slice(0, intro.length).text() !== intro) {
-        byId("uploadError").textContent = tr("invalidSecret");
+    let body = file;
+    if (type === "secret-password") {
+      const password = byId("uploadPassword").value;
+      if (!password || password !== byId("repeatPassword").value) {
+        byId("uploadError").textContent = tr(password ? "passwordMismatch" : "missingPassword");
         return;
+      }
+      body = await localAge("password", file, password);
+    } else if (type === "secret") {
+      if (selectedRecipients.size) {
+        const previousCount = selectedRecipients.size;
+        await loadRecipients();
+        if (!recipientDirectory?.clients || selectedRecipients.size !== previousCount) {
+          byId("uploadError").textContent = tr("recipientChanged");
+          return;
+        }
+      }
+      const keys = new Set(selectedRecipients.values());
+      for (const key of byId("recipients").value.trim().split(/\s+/)) {
+        if (key) keys.add(key);
+      }
+      if (keys.size) {
+        body = await localAge("recipients", file, "", [...keys]);
+      } else {
+        // Only pass through files which were already encrypted off-line.
+        const intro = "age-encryption.org/v1\n-> ";
+        if (await file.slice(0, intro.length).text() !== intro) {
+          byId("uploadError").textContent = tr("invalidSecret");
+          return;
+        }
       }
     }
     await releaseRequest(releaseURL({name, version}), {
-      method: "PUT", body: file, headers: {"X-Infrared-Type": type}
+      method: "PUT", body, headers: {"X-Infrared-Type": type}
     });
     byId("upload").close();
     byId("findFile").value = "";

@@ -177,23 +177,37 @@ header .brand:has(+ nav:not([hidden])) { margin-right: 28px }
 .version small, .buildTag, .imageTag, .secretTag { padding: 3px 8px; border-radius: 6px; font-size: 12px; font-weight: 550; width: fit-content; max-width: 100%; overflow-wrap: anywhere }
 .version small { color: #167349; background: #e4f6ed }
 .buildTag { color: #6650a2; background: #f2edff }
-.secretTag, td .Secret { color: #155e54; background: #e2f6f1 }
+.secretTag, td .Secret, td .Password { color: #155e54; background: #e2f6f1 }
 #secretHint { font-size: 13px; color: #155e54 }
+#upload.vpsUpload > p { display: none }
+#publicKeys { margin-top: 16px }
+.keyHeading { justify-content: space-between; font-size: 13px }
+#refreshRecipients { min-height: 30px; padding: 0 8px }
+#recipientCount { margin-left: auto; color: var(--muted) }
+#recipientList { max-height: 220px; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; margin: 8px 0 }
+#uploadForm .installRow { margin: 0; padding: 8px 10px; font-size: 13px }
+#recipientList .reportSub { display: block }
+#recipientList small { font-size: 12px; font-weight: normal; color: var(--muted); overflow-wrap: anywhere }
+#recipientList .keyState { text-align: right; margin-left: auto }
+#recipientList p { padding: 10px; margin: 0; font-size: 13px }
+#extraRecipients, #keyHelp, #clientKey { font-size: 13px; margin-top: 10px }
+#clientKey summary, #extraRecipients summary { cursor: pointer; font-weight: 550 }
+#clientPublicKey { display: block; overflow-wrap: anywhere; user-select: all; margin-block: 8px }
 .imageTag { color: #2060aa; background: #e8f3ff }
 .rowActions { gap: 7px; justify-content: flex-end }
 .rowActions button, #refreshFiles { padding: 0 10px }
 .rowActions button { min-height: 34px; font-size: 13px }
 .rowActions svg { width: 16px; height: 16px }
-#releaseDialog, #upload { width: min(94%,500px); max-height: 92dvh; padding: 26px }
+#releaseDialog, #upload, #decryptDialog { width: min(94%,500px); max-height: 92dvh; padding: 26px }
 #releaseDialog dl { margin: 18px 0; padding: 14px 16px; background: #f6f7f9; border-radius: 10px }
 #releaseDialog dt { color: var(--muted); font-size: 12px }
 #releaseDialog dd { margin: 2px 0 12px; overflow-wrap: anywhere; font-weight: 550 }
 #releaseDialog dd:last-child { margin-bottom: 0 }
 #releaseDialog dd.digest { font: 13px/1.5 monospace; user-select: all }
-#releaseDialog .bar, #uploadForm .bar { margin-top: 24px; flex-wrap: wrap }
+#releaseDialog .bar, #uploadForm .bar, #decryptForm .bar { margin-top: 24px; flex-wrap: wrap }
 #releaseDialog:has(#confirmDelete:not([hidden])) #impact { color: #a71922 }
-#uploadForm label { margin-top: 14px }
-#uploadForm input:not([type=file]) { margin-top: 5px; font-weight: 400 }
+#uploadForm label, #decryptForm label { margin-top: 14px }
+#uploadForm input:not([type=file]), #decryptForm input { margin-top: 5px; font-weight: 400 }
 #question { overflow-wrap: anywhere; margin-bottom: 22px }
 .filePicker { position: relative; display: flex; align-items: center; gap: 12px; margin-top: 5px; padding: 12px; background: #fafbfc; border: 1px dashed #d9dce2; border-radius: 8px }
 .filePicker:focus-within { outline: 3px solid #ed525238; border-color: #ed5252 }

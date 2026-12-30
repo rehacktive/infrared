@@ -18,20 +18,24 @@ import (
 
 const usage = `Infrared • distribuzione di build, configurazioni, credenziali cifrate e immagini Docker
 
-  infrared publish [-data DIR] (-file FILE | -secret FILE.age | -image REPO:TAG) NOME@X.Y.Z
-  infrared push (-file FILE | -secret FILE.age | -image REPO:TAG) NOME@X.Y.Z
+  infrared publish [-data DIR] [-s3-bucket BUCKET] [-s3-prefix PREFIX] (-file FILE | -secret FILE [-password] | -image REPO:TAG) NOME@X.Y.Z
+  infrared push (-file FILE | -secret FILE [-password] | -image REPO:TAG) NOME@X.Y.Z
+  infrared download -out FILE NOME[@X.Y.Z]
   infrared client-token
-  infrared serve [-data DIR] [-listen HOST:PORT] [-cert FILE -key FILE] [-db FILE] [-web | -admin-api] [-max-push-bytes N]
+  infrared serve [-data DIR] [-s3-bucket BUCKET] [-s3-prefix PREFIX] [-listen HOST:PORT] [-cert FILE -key FILE] [-db FILE] [-web | -admin-api] [-max-push-bytes N]
   infrared list
   infrared agent [-poll 30s] [-once]
   infrared install -out FILE [-exec] [-systemd UNIT] [-interval 5m] NOME[@X.Y.Z]
   infrared load [-compose-file FILE -compose-service SERVIZIO] [-interval 5m] NOME[@X.Y.Z]
   infrared self-update [-interval 5m]
 
+Per S3 usa -s3-region o AWS_REGION. Per endpoint compatibili usa -s3-endpoint URL e -s3-path-style.
 Con -web o -admin-api imposta INFRARED_ADMIN_TOKEN sul server. Il database predefinito è DATA/infrared.db.
 Imposta INFRARED_URL e INFRARED_TOKEN sul client. INFRARED_PUSH_TOKEN ha precedenza per il push.
 agent resta attivo salvo -once. Gli altri comandi senza -interval effettuano un solo controllo.
-Per i Secret, agent e install leggono la chiave age da INFRARED_AGE_KEY_FILE (predefinito /etc/infrared/age.key).`
+Al primo avvio agent genera la chiave age e registra la chiave pubblica sul server.
+INFRARED_AGE_KEY_FILE indica il file privato. Per impostazione predefinita usa /etc/infrared/age.key se presente
+o se avviato come root, altrimenti la directory di configurazione dell'utente in infrared/age.key.`
 
 func main() {
 	log.SetFlags(0)
@@ -61,16 +65,22 @@ func run(ctx context.Context, args []string) error {
 		return generateToken(os.Stdout, "INFRARED_TOKEN")
 	case "publish", "push":
 		var data string
+		var options s3Options
 		if command == "publish" {
+			options.flags(flags)
 			flags.StringVar(&data, "data", "./data", "directory delle release")
 		}
 		file := flags.String("file", "", "file da pubblicare")
 		secret := flags.String("secret", "", "file già cifrato con age in formato binario")
+		password := flags.Bool("password", false, "cifra localmente -secret FILE con una password chiesta al terminale")
 		image := flags.String("image", "", "immagine Docker locale con tag")
 		if err := flags.Parse(args[1:]); err != nil {
 			return err
 		}
 		name, version, _ := strings.Cut(flags.Arg(0), "@")
+		if *password && *secret == "" {
+			return errors.New("-password richiede -secret FILE")
+		}
 		if *secret != "" {
 			if *file != "" {
 				return errors.New("scegli -secret oppure -file")
@@ -78,15 +88,20 @@ func run(ctx context.Context, args []string) error {
 			*file = *secret
 		}
 		if flags.NArg() != 1 || (*file == "") == (*image == "") || !validName.MatchString(name) || !validVersion.MatchString(version) {
-			return fmt.Errorf("uso: infrared %s (-file FILE | -secret FILE.age | -image REPO:TAG) NOME@X.Y.Z", command)
+			return fmt.Errorf("uso: infrared %s (-file FILE | -secret FILE [-password] | -image REPO:TAG) NOME@X.Y.Z", command)
+		}
+		bucket, err := options.open(ctx)
+		if err != nil {
+			return err
 		}
 		var remote *client
 		if command == "push" {
-			var err error
 			remote, err = pushClient()
 			if err != nil {
 				return err
 			}
+		}
+		if remote != nil || bucket != nil {
 			// Snapshot the content with the same metadata and digest as a local publication.
 			data, err = os.MkdirTemp("", "infrared-push-")
 			if err != nil {
@@ -95,8 +110,7 @@ func run(ctx context.Context, args []string) error {
 			defer os.RemoveAll(data)
 		}
 		s := store(data)
-		r := release{Name: name, Version: version, Image: *image, Secret: *secret != ""}
-		var err error
+		r := release{Name: name, Version: version, Image: *image, Secret: *secret != "", PasswordProtected: *password}
 		if *image != "" {
 			r, err = s.publishImage(ctx, r)
 		} else {
@@ -105,12 +119,24 @@ func run(ctx context.Context, args []string) error {
 				return openErr
 			}
 			defer f.Close()
-			r, err = s.publishFile(r, f, nil)
+			if *password {
+				pass, promptErr := promptPassword(true)
+				if promptErr != nil {
+					return promptErr
+				}
+				r, err = s.publishPassword(r, f, pass)
+			} else {
+				r, err = s.publishFile(r, f, nil)
+			}
 		}
 		if err != nil {
 			return err
 		}
-		if remote != nil {
+		if bucket != nil {
+			if err := bucket.publish(ctx, s, r); err != nil {
+				return err
+			}
+		} else if remote != nil {
 			if err := remote.push(ctx, s, r); err != nil {
 				return err
 			}
@@ -118,7 +144,9 @@ func run(ctx context.Context, args []string) error {
 		fmt.Printf("%s@%s pubblicata  %s\n", r.Name, r.Version, r.SHA256)
 		return nil
 	case "serve":
-		data := flags.String("data", "./data", "directory delle release")
+		var options s3Options
+		options.flags(flags)
+		data := flags.String("data", "./data", "directory locale dei dati e delle release su disco")
 		addr := flags.String("listen", "127.0.0.1:8080", "indirizzo di ascolto")
 		cert := flags.String("cert", "", "certificato TLS")
 		key := flags.String("key", "", "chiave TLS")
@@ -143,6 +171,11 @@ func run(ctx context.Context, args []string) error {
 		if *dbPath == "" {
 			*dbPath = filepath.Join(*data, "infrared.db")
 		}
+		bucket, err := options.open(ctx)
+		if err != nil {
+			return err
+		}
+		policy.s3 = bucket
 		db, err := openDatabase(*dbPath)
 		if err != nil {
 			return err
@@ -164,6 +197,35 @@ func run(ctx context.Context, args []string) error {
 			return err
 		}
 		return c.runAgent(ctx, *poll, *once)
+	case "download":
+		out := flags.String("out", "", "file di destinazione del Secret con password")
+		if err := flags.Parse(args[1:]); err != nil {
+			return err
+		}
+		name, version, pinned := strings.Cut(flags.Arg(0), "@")
+		if flags.NArg() != 1 || *out == "" || !validName.MatchString(name) || (pinned && !validVersion.MatchString(version)) {
+			return errors.New("uso: infrared download -out FILE NOME[@X.Y.Z]")
+		}
+		c, err := configuredClient("")
+		if err != nil {
+			return err
+		}
+		all, err := c.list(ctx)
+		if err != nil {
+			return err
+		}
+		r, err := resolve(all, name, version)
+		if err != nil {
+			return err
+		}
+		if !r.PasswordProtected {
+			return errors.New("download richiede un Secret con password. Per i Secret con chiave VPS usa install")
+		}
+		pass, err := promptPassword(false)
+		if err != nil {
+			return err
+		}
+		return c.downloadPassword(ctx, r, *out, pass)
 	case "list", "install", "load", "self-update":
 		return runClient(ctx, command, flags, args[1:])
 	default:
@@ -261,7 +323,10 @@ func runClient(ctx context.Context, command string, flags *flag.FlagSet, args []
 				kind = "file"
 			}
 			if r.Secret {
-				kind = "secret (age)"
+				kind = "secret (VPS)"
+			}
+			if r.PasswordProtected {
+				kind = "secret (password)"
 			}
 			fmt.Fprintf(w, "%s\t%s\t%d\t%s\t%s\n", r.Name, r.Version, r.Size, kind, r.SHA256)
 		}

@@ -5,8 +5,8 @@
 Infrared distribuisce build, configurazioni, segreti cifrati e immagini Docker
 su Linux e macOS con un unico binario Go.
 La console web e gli agenti usano le API del server. SQLite conserva client, hash
-dei token, permessi e piani operativi. I file delle release restano nella directory
-indicata con `-data`.
+dei token, permessi e piani operativi. Puoi salvare le release sul disco locale
+con `-data` oppure in un bucket S3 privato con `-s3-bucket`.
 
 ## Prova locale
 
@@ -69,6 +69,47 @@ VPS. Esegui gli agenti con i soli privilegi necessari.
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o infrared-linux-amd64 .
 infrared serve -web -data /srv/infrared -listen :8443 -cert /etc/infrared/fullchain.pem -key /etc/infrared/key.pem
 ```
+
+### Salvare le release su S3
+
+Per impostazione predefinita `-data` vale `./data`. Per usare S3, crea un bucket
+privato e assegna a Infrared un prefisso dedicato. Configura la regione e le
+credenziali sul server con un ruolo IAM, un profilo AWS o le variabili d'ambiente
+dell'[SDK AWS per Go](https://docs.aws.amazon.com/sdk-for-go/v2/developer-guide/configure-gosdk.html).
+
+```sh
+export AWS_REGION=eu-west-1
+infrared serve -web -data /srv/infrared -s3-bucket esempio-infrared -s3-prefix prod
+```
+
+Dalla console e con `infrared push` carica i file come prima. Il server controlla
+i permessi e trasferisce i dati da e verso S3. Gli agenti usano solo il token
+Infrared. Per pubblicare direttamente nel bucket, usa gli stessi parametri S3
+su una macchina con accesso al bucket.
+
+```sh
+infrared publish -s3-bucket esempio-infrared -s3-prefix prod -file ./dist/api api-linux-amd64@1.2.0
+```
+
+Per un servizio compatibile aggiungi `-s3-endpoint https://s3.example.org`
+e, se il provider mette il nome del bucket nel percorso, `-s3-path-style`.
+Usa `-s3-region` per specificare la regione esplicitamente. L'endpoint accetta
+HTTP su localhost e richiede HTTPS per gli host remoti. Il servizio deve supportare
+le [scritture condizionali](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html)
+anche al completamento di un caricamento multipart, e le eliminazioni con `If-Match`.
+
+- Concedi `s3:ListBucket` sul bucket e `s3:GetObject`, `s3:PutObject`,
+  `s3:DeleteObject` e `s3:AbortMultipartUpload` sugli oggetti del prefisso.
+- Il file dell'esempio si trova in `prod/api-linux-amd64/1.2.0/blob`.
+  I metadati della release sono inclusi nell'oggetto. Conserva anche
+  `prod/api-linux-amd64/.infrared-type`, che mantiene il tipo del componente
+  dopo l'eliminazione delle versioni. Per i Secret il contenuto è già cifrato.
+- SQLite resta in `-data` o nel percorso `-db`. Per il backup salva sia il database
+  sia il prefisso S3 con i metadati. Durante il caricamento il server usa una copia
+  temporanea per verificare il file. Dimensiona `TMPDIR` per gli invii simultanei.
+- Ogni avvio usa un solo archivio. Abilitando S3, il catalogo mostra le versioni
+  del prefisso scelto. Le release già sul disco restano nella directory originale.
+  Per renderle disponibili su S3, ripubblicale con gli stessi nomi e versioni.
 
 ## Permessi e piano agente
 
@@ -171,19 +212,74 @@ e chiama il componente `api-config`. Abilita la lettura sul client e seleziona
 disattivata l’opzione **Eseguibile**. Per riavviare il servizio dopo ogni modifica,
 inserisci `api.service` nel campo systemd.
 
-Per token, chiavi API o configurazioni che contengono credenziali, scegli
-**Secret**. Cifra il file in locale con [age](https://github.com/FiloSottile/age)
-prima della pubblicazione. Su ogni VPS crea la directory `/etc/infrared` e genera
-una coppia di chiavi distinta. Assicurati che l’utente dell’agente possa leggere
-la chiave privata. Verifica insieme a chi pubblica la chiave pubblica stampata
-dal comando.
+Per token, chiavi API e configurazioni con credenziali scegli una delle due modalità
+**Secret**. Il browser o la CLI cifra il file con [age](https://github.com/FiloSottile/age)
+prima dell’invio. Il server conserva il file cifrato. Il nome del componente resta
+vincolato alla modalità scelta per tutte le versioni. Per cambiare modalità usa un altro nome.
+
+#### Secret con password per download manuali
+
+In **File e versioni → Carica file** scegli **Secret · Password**. Seleziona un file
+in chiaro, assegna un nome e una versione, inserisci una password lunga e unica,
+confermala e premi **Pubblica**. Il browser esegue la cifratura in locale. Per la
+cifratura nella console usa HTTPS o localhost.
+
+![Pubblicazione di un Secret con password e conferma](docs/screenshots/it/password.png)
+
+Per recuperare il file, premi l’icona di download della versione che ti interessa,
+inserisci la password di quella versione e scegli **Decifra e scarica**. Il browser
+salva il contenuto in chiaro dopo la verifica di integrità. Proteggi la cartella
+di download. Condividi la password tramite un canale separato.
+
+![Conferma della password per decifrare e scaricare il file nel browser](docs/screenshots/it/decrypt.png)
+
+Dalla CLI, usa un token con permesso di scrittura per il push e uno con permesso di
+lettura per il download. I comandi chiedono la password nel terminale senza mostrarla.
+Il caricamento chiede anche la conferma.
 
 ```sh
-umask 077
-age-keygen -o /etc/infrared/age.key
+infrared push -secret token.txt -password support-token@1.0.0
+infrared download -out ./token.txt support-token@1.0.0
 ```
 
-Sulla macchina di pubblicazione assegna la chiave pubblica a `VPS_RECIPIENT`.
+Ometti `@1.0.0` per scaricare l’ultima versione. La CLI salva il file con permessi
+`0600` e preserva la destinazione in caso di password errata o file danneggiato.
+Per pubblicare sul server usa `infrared publish -data /srv/infrared -secret token.txt -password support-token@1.0.0`.
+
+La console e la CLI usano il formato age binario con scrypt. La password resta sul
+dispositivo dell’utente. Se la perdi, Infrared non può recuperarla. Il permesso
+di lettura autorizza a scaricare il file cifrato. Il Secret con password è riservato
+al download manuale e resta escluso dai piani agente e dai comandi di installazione.
+Per caricarlo via API invia il file cifrato con `X-Infrared-Type: secret-password`.
+Il catalogo riporta `"secret": true` e `"password_protected": true`.
+
+#### Secret con chiavi VPS per gli aggiornamenti automatici
+
+1. Crea un client per ciascuna VPS e assegna un token diverso a ognuna.
+   In **Permessi** abilita la lettura del componente, ad esempio `api-prod-token`.
+   Puoi inserire il nome anche prima di pubblicare la prima versione.
+2. Avvia `infrared agent` sulla VPS con `INFRARED_URL` e `INFRARED_TOKEN`.
+   Al primo avvio genera una coppia di chiavi age e registra sul server solo la
+   chiave pubblica. Anche `infrared agent -once` effettua la registrazione con un piano vuoto.
+3. Controlla **Client → Stato → Chiave pubblica age**. Verifica la chiave con
+   quella riportata nei log dell’agente, soprattutto dopo una reinstallazione.
+4. In **File e versioni → Carica file → Secret · Chiavi VPS**, inserisci il nome
+   del componente e la versione. Spunta le VPS destinatarie e scegli il file in
+   chiaro. Puoi selezionare anche una VPS offline con chiave registrata e permesso
+   di lettura. Usa il pulsante di aggiornamento per rilevare gli agenti appena avviati.
+
+![Selezione di due VPS per un Secret con chiavi age registrate dagli agenti](docs/screenshots/it/secret.png)
+
+Il browser cifra il file per le VPS selezionate e ricontrolla le chiavi e i permessi
+prima di pubblicare. Se una chiave o un permesso cambia, verifica la selezione.
+La selezione vale per quella versione. I permessi regolano il download del file
+cifrato, il piano agente determina dove installarlo e quando riavviare il servizio.
+
+Apri **Aggiungi altre chiavi pubbliche** per includere destinatari esterni. Per
+un file già cifrato in formato age binario lascia vuota la selezione e il campo
+delle chiavi aggiuntive.
+
+Per cifrare dalla CLI assegna la chiave pubblica a `VPS_RECIPIENT`.
 Aggiungi un’opzione `-r` per ogni altro destinatario. Con il permesso di scrittura
 su `api-prod-token`, esegui i comandi seguenti.
 
@@ -192,22 +288,27 @@ age -r "$VPS_RECIPIENT" -o token.age token.txt
 infrared push -secret token.age api-prod-token@1.0.0
 ```
 
-Puoi anche caricare `token.age` in **File e versioni → Carica file → Secret**
+Puoi anche caricare `token.age` in **File e versioni → Carica file → Secret · Chiavi VPS**
 oppure eseguire `infrared publish -data /srv/infrared -secret token.age api-prod-token@1.0.0`
 sul server. Entrambe le API di caricamento accettano `X-Infrared-Type: secret`.
 Il catalogo riporta `"secret": true` per queste release. Usa un nome distinto per
 ogni Secret. Il tipo resta vincolato al nome anche dopo aver eliminato tutte le versioni.
 
-![Caricamento di un Secret con le istruzioni per cifrare un token API](docs/screenshots/it/secret.png)
+**Chiave privata e sostituzione di una VPS.** L’agente riutilizza la chiave già
+presente in `/etc/infrared/age.key`. Alla prima esecuzione come root genera il file
+in quel percorso con permessi `0600`. Se il file manca e l’agente gira come utente
+ordinario, usa la directory di configurazione dell’utente, di solito
+`~/.config/infrared/age.key` su Linux. Puoi indicare un percorso persistente con
+`INFRARED_AGE_KEY_FILE=/percorso/vps.key` in `/etc/infrared/client.env`. La chiave
+deve essere un’identità age nativa senza passphrase con permessi `0600` o `0400`.
+Conserva una copia privata per il ripristino. Ogni VPS deve avere un’identità distinta.
 
-L’agente legge la chiave privata da `/etc/infrared/age.key`. Se usi una chiave
-esistente in un altro percorso, imposta `INFRARED_AGE_KEY_FILE=/percorso/vps.key`
-nell’ambiente di `infrared agent` o `infrared install`. Con systemd puoi aggiungere
-la variabile a `/etc/infrared/client.env` e riavviare l’agente. Usa un file di identità
-age nativo senza passphrase, leggibile dall’utente dell’agente con permessi `0600`
-o `0400`. L’agente integra la libreria age e mantiene la chiave privata sulla VPS.
+La prima chiave registrata resta associata al client. Per sostituirla usa
+**Rigenera token**, imposta il nuovo token sulla VPS e riavvia l’agente.
+Se cambi chiave, pubblica una nuova versione cifrata per i nuovi destinatari.
+Le versioni precedenti richiedono le chiavi originarie.
 
-Abilita la lettura sui client destinatari. In **Piano agente → Secret**, scegli
+In **Piano agente → Secret**, scegli
 `api-prod-token`, imposta la destinazione in chiaro `/etc/api/token` e indica
 `api.service` per riavviare il servizio dopo l’installazione. Se prima usavi
 `/etc/api/token.age`, aggiorna la destinazione e configura il servizio per leggere
@@ -264,7 +365,7 @@ di 1 MiB. I file usano il limite `-max-push-bytes`.
 | Metodo e percorso | Token | Funzione |
 |---|---|---|
 | `GET /admin/api/clients` | Amministratore | Client, permessi, piani, catalogo e revisione |
-| `GET /admin/api/status` | Amministratore | Ultimi contatti, versioni, errori e aggiornamenti manuali, tempi in millisecondi Unix |
+| `GET /admin/api/status` | Amministratore | Stato, chiave pubblica `age_public_key` se registrata, versioni, errori e aggiornamenti manuali |
 | `POST /admin/api/clients/{name}/updates/{component}` | Amministratore | Aggiorna un componente del piano con versione facoltativa, risposta `202` e `ETag` aggiornato |
 | `POST /v1/updates/next` | Client | Attende una richiesta per il proprio piano (`X-Infrared-Plan`) per un massimo di 25 secondi |
 | `POST /v1/status` | Client | Registra l'esito di un controllo o aggiornamento per il proprio token |
@@ -276,6 +377,7 @@ di 1 MiB. I file usano il limite `-max-push-bytes`.
 | `POST /admin/api/releases/{name}/{version}/install` | Amministratore | Fissa la release e richiede l'installazione sui client selezionati |
 | `PUT /admin/api/releases/{name}/{version}` | Amministratore | Carica un file o un Secret cifrato |
 | `DELETE /admin/api/releases/{name}/{version}` | Amministratore | Elimina una versione |
+| `POST /v1/age-key` | Client | Registra `{"age_public_key":"age1…"}` per il client autenticato. Risponde `204` per la stessa chiave e `409` per una chiave diversa |
 | `GET /v1/config` | Client | Solo il piano associato al token |
 | `GET /v1/releases` | Client | Catalogo filtrato |
 | `GET /v1/files/{name}/{version}` | Client | Download |
@@ -464,6 +566,17 @@ versione al loro prossimo avvio. Il confronto con la release più alta si basa s
 contenuto del binario locale. Pubblica prima la versione in uso per evitare di
 tornare a una build più vecchia presente sul server.
 
+### Ricompilare la libreria age del browser
+
+Il binario Go include `web/age-worker.js`. Per aggiornare il worker dopo una modifica
+a `scripts/age/worker.js` usa Node.js e npm dalla radice del progetto.
+
+```sh
+npm ci --prefix scripts/age
+npm --prefix scripts/age run build
+go build .
+```
+
 ## Esecuzione continua con systemd
 
 Crea una sola unità `/etc/systemd/system/infrared-agent.service` per la VPS. L'utente
@@ -510,3 +623,10 @@ I test usano server temporanei su localhost e directory isolate. Coprono autenti
 versionamento, scritture interrotte, installazioni ripetute, rollback, download corrotti,
 controllo periodico, migrazione YAML, persistenza SQLite, aggiornamenti simultanei, errori parziali,
 riavvii selettivi e rifiuto di un autoaggiornamento non valido.
+
+Il test di integrazione richiede un servizio S3 locale isolato con un bucket
+`infrared-test` già creato e con chiave di accesso e chiave segreta entrambe impostate a `test`.
+
+```sh
+INFRARED_TEST_S3_ENDPOINT=http://127.0.0.1:9000 go test -race -run TestS3 -count=1 .
+```

@@ -93,6 +93,9 @@ func checkBinary(path string) error {
 }
 
 func (c *client) apply(ctx context.Context, t target, r release) (bool, error) {
+	if r.PasswordProtected {
+		return false, errManualSecret
+	}
 	if r.Secret {
 		if t.command != "install" || t.mode&0111 != 0 {
 			return false, errors.New("un Secret richiede una destinazione non eseguibile")

@@ -21,6 +21,10 @@ CREATE TABLE IF NOT EXISTS clients (
 	token_sha256 TEXT UNIQUE NOT NULL CHECK(length(token_sha256) = 64),
 	settings TEXT NOT NULL CHECK(json_valid(settings))
 ) STRICT;
+CREATE TABLE IF NOT EXISTS agent_keys (
+	client TEXT PRIMARY KEY REFERENCES clients(name) ON DELETE CASCADE,
+	public_key TEXT NOT NULL
+) STRICT;
 CREATE TABLE IF NOT EXISTS state (
 	id INTEGER PRIMARY KEY CHECK(id=1),
 	revision TEXT NOT NULL
@@ -187,6 +191,13 @@ func (p accessPolicy) snapshot(ctx context.Context, match string, change *adminC
 				}
 			}
 		default:
+			// An agent can claim a new identity only after an administrator
+			// revokes the old token in this same transaction.
+			if change.Action == "rotate" {
+				if _, err = tx.ExecContext(ctx, "DELETE FROM agent_keys WHERE client=?", change.Name); err != nil {
+					return state, err
+				}
+			}
 			// A queued action must never carry over to a different plan or token.
 			if change.Action != "create" {
 				if _, err = tx.ExecContext(ctx, "DELETE FROM manual_updates WHERE client=? AND finished=0", change.Name); err != nil {

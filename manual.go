@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"os"
-	"path/filepath"
 	"slices"
 	"sync"
 	"time"
@@ -133,7 +131,7 @@ type versionChoice struct {
 
 // An empty POST keeps the existing plan. An explicit empty version resumes
 // following the latest release. Validate the release before changing SQLite.
-func (p accessPolicy) queueUpdate(s store) http.HandlerFunc {
+func (p accessPolicy) queueUpdate(s repository) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		name, component := r.PathValue("name"), r.PathValue("component")
 		if !validName.MatchString(name) || !validName.MatchString(component) {
@@ -141,13 +139,20 @@ func (p accessPolicy) queueUpdate(s store) http.HandlerFunc {
 			return
 		}
 		var choice versionChoice
+		if err := s.checkAutomatic(r.Context(), component); err != nil {
+			if storageFailure(w, err) {
+				return
+			}
+			http.Error(w, errManualSecret.Error(), http.StatusBadRequest)
+			return
+		}
 		if r.ContentLength != 0 {
 			if decodeJSON(http.MaxBytesReader(w, r.Body, 1024), &choice) != nil || choice.Version == nil ||
 				(*choice.Version != "" && !validVersion.MatchString(*choice.Version)) {
 				http.Error(w, "Indica una versione X.Y.Z o una stringa vuota per seguire l’ultima.", http.StatusBadRequest)
 				return
 			}
-			all, err := s.list(clientGrant{Components: []string{component}})
+			all, err := s.catalogFor(r.Context(), clientGrant{Components: []string{component}})
 			if err != nil {
 				http.Error(w, "Catalogo non disponibile.", http.StatusServiceUnavailable)
 				return
@@ -157,8 +162,7 @@ func (p accessPolicy) queueUpdate(s store) http.HandlerFunc {
 				http.Error(w, "Versione non disponibile. Ricarica l’elenco.", http.StatusNotFound)
 				return
 			}
-			info, err := os.Lstat(filepath.Join(s.path(component, item.Version), "blob"))
-			if err != nil || !info.Mode().IsRegular() || info.Size() != item.Size {
+			if !s.available(r.Context(), item) {
 				http.Error(w, "File della versione non disponibile.", http.StatusConflict)
 				return
 			}

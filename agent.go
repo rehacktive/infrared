@@ -282,6 +282,7 @@ func (c *client) startListener(ctx context.Context, cfg agentConfig, events chan
 }
 
 func (c *client) runAgent(ctx context.Context, poll time.Duration, once bool) error {
+	registered := false
 	var active *agentConfig
 	var targets []job
 	var cancel, stopListener context.CancelFunc
@@ -305,6 +306,17 @@ func (c *client) runAgent(ctx context.Context, poll time.Duration, once bool) er
 	}
 	defer stop()
 	for {
+		// Generate the identity on the first run, even while offline.
+		// Enrollment failure must not stop unrelated deployments.
+		if !registered {
+			if err := c.registerAgeKey(ctx); err != nil {
+				if ctx.Err() == nil {
+					log.Printf("registrazione age: %v", err)
+				}
+			} else {
+				registered = true
+			}
+		}
 		cfg, err := c.fetchConfig(ctx, poll)
 		if ctx.Err() != nil {
 			return ctx.Err()

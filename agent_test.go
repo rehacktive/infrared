@@ -84,6 +84,9 @@ func TestAgentInvalidConfig(t *testing.T) {
 
 func agentHandler(t *testing.T, s store, cfg agentConfig) (accessPolicy, http.Handler) {
 	t.Helper()
+	if os.Getenv("INFRARED_AGE_KEY_FILE") == "" {
+		t.Setenv("INFRARED_AGE_KEY_FILE", filepath.Join(t.TempDir(), "age.key"))
+	}
 	p := testPolicy(t, map[string]clientPermissions{"vps": {TokenHash: tokenHash(testToken), Read: []string{"app", "slow", "worker", "absent"}, Config: cfg}})
 	h, err := s.routes(p)
 	if err != nil {

@@ -28,10 +28,7 @@ type secretFingerprint struct {
 }
 
 func localIdentities(out string) ([]age.Identity, [32]byte, error) {
-	path := os.Getenv("INFRARED_AGE_KEY_FILE")
-	if path == "" {
-		path = "/etc/infrared/age.key"
-	}
+	path := ageKeyPath()
 	var empty [32]byte
 	f, err := os.Open(path)
 	if err != nil {
@@ -51,7 +48,7 @@ func localIdentities(out string) ([]age.Identity, [32]byte, error) {
 	}
 	defer clear(data)
 	ids, err := age.ParseIdentities(bytes.NewReader(data))
-	if err != nil {
+	if err != nil || len(ids) == 0 {
 		return nil, empty, errSecretKey
 	}
 	return ids, sha256.Sum256(data), nil

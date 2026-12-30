@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -39,24 +38,26 @@ func (s store) routes(policy accessPolicy) (http.Handler, error) {
 		}
 	}
 	policy.signals = newUpdateSignals()
+	repo := repository{store: s, remote: policy.s3}
 	mux := http.NewServeMux()
 	if policy.adminHash != "" {
-		mux.Handle("/admin/", s.adminHandler(policy))
+		mux.Handle("/admin/", repo.adminHandler(policy))
 	}
 	mux.HandleFunc("GET /v1/config", policy.authorize(func(w http.ResponseWriter, r *http.Request, _ string, g clientGrant) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(g.config)
 	}))
-	mux.HandleFunc("GET /v1/releases", policy.authorize(s.catalog))
+	mux.HandleFunc("POST /v1/age-key", policy.authorize(policy.registerAgentKey))
+	mux.HandleFunc("GET /v1/releases", policy.authorize(repo.catalog))
 	mux.HandleFunc("POST /v1/status", policy.authorize(policy.acceptReport))
 	mux.HandleFunc("POST /v1/updates/next", policy.authorize(policy.nextUpdate))
-	mux.HandleFunc("GET /v1/files/{name}/{version}", policy.authorize(s.download))
+	mux.HandleFunc("GET /v1/files/{name}/{version}", policy.authorize(repo.download))
 	mux.HandleFunc("PUT /v1/files/{name}/{version}", policy.authorize(func(w http.ResponseWriter, r *http.Request, name string, g clientGrant) {
 		if !g.allows(r.PathValue("name")) {
 			http.Error(w, "push non autorizzato", http.StatusForbidden)
 			return
 		}
-		s.receive(w, r, name, policy.maxBytes)
+		repo.receive(w, r, name, policy.maxBytes)
 	}))
 	return mux, nil
 }
@@ -85,8 +86,8 @@ func (p accessPolicy) authorize(next func(http.ResponseWriter, *http.Request, st
 	}
 }
 
-func (s store) catalog(w http.ResponseWriter, req *http.Request, _ string, g clientGrant) {
-	releases, err := s.list(g)
+func (s repository) catalog(w http.ResponseWriter, req *http.Request, _ string, g clientGrant) {
+	releases, err := s.catalogFor(req.Context(), g)
 	if err != nil {
 		log.Print(err)
 		http.Error(w, "catalogo non disponibile", http.StatusInternalServerError)
@@ -96,18 +97,22 @@ func (s store) catalog(w http.ResponseWriter, req *http.Request, _ string, g cli
 	json.NewEncoder(w).Encode(releases)
 }
 
-func (s store) download(w http.ResponseWriter, req *http.Request, _ string, g clientGrant) {
+func (s repository) download(w http.ResponseWriter, req *http.Request, _ string, g clientGrant) {
 	name, version := req.PathValue("name"), req.PathValue("version")
 	if !g.allows(name) || !validName.MatchString(name) || !validVersion.MatchString(version) {
 		http.NotFound(w, req)
 		return
 	}
-	if _, err := s.metadata(name, version); err != nil {
+	item, err := s.lookupRelease(req.Context(), name, version)
+	if err != nil {
+		if storageFailure(w, err) {
+			return
+		}
 		http.NotFound(w, req)
 		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
-	http.ServeFile(w, req, filepath.Join(s.path(name, version), "blob"))
+	s.serveBlob(w, req, item)
 }
 
 func (s store) serve(ctx context.Context, addr, cert, key string, policy accessPolicy) error {

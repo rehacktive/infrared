@@ -172,7 +172,7 @@ func TestSecretTypeMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	stage := t.TempDir()
-	if err := lockSecretType(filepath.Join(string(s), "app"), stage, true); !errors.Is(err, errSecretType) {
+	if err := lockSecretType(filepath.Join(string(s), "app"), stage, release{Secret: true}); !errors.Is(err, errSecretType) {
 		t.Fatalf("converted historical public data to Secret: %v", err)
 	}
 	publishFile(t, s, "2.0.0", "updated configuration")

@@ -102,6 +102,10 @@
             <button id="refreshActivity" data-aria="refreshStatus" data-title="refreshStatus"><svg><use href="#refresh"/></svg></button>
           </div>
           <p role="alert" class="error" id="activityError"></p>
+          <details id="clientKey">
+            <summary data-i18n="agePublicKey"></summary>
+            <code id="clientPublicKey"></code>
+          </details>
           <h3 data-i18n="installedVersions"></h3>
           <p><span data-i18n="use"></span> <strong data-i18n="updateNow"></strong> <span data-i18n="updateHint"></span></p>
           <div id="installed"></div>
@@ -131,7 +135,7 @@
           <div id="targets"></div>
           <div class="bar actions">
             <button id="newBuild" data-title="fileExamples"><svg><use href="#add"/></svg><span data-i18n="file"></span></button>
-            <button id="newSecret" data-title="secretHint"><svg><use href="#add"/></svg><span data-i18n="secret"></span></button>
+            <button id="newSecret" data-title="recipientVPS"><svg><use href="#add"/></svg><span data-i18n="secret"></span></button>
             <button id="newImage"><svg><use href="#add"/></svg><span data-i18n="dockerImage"></span></button>
             <button id="importPlan" data-i18n="importPlan"></button>
           </div>
@@ -190,18 +194,48 @@
       <label><span data-i18n="fileType"></span>
         <select id="uploadType">
           <option value="file" data-i18n="file"></option>
-          <option value="secret" data-i18n="secret"></option>
+          <option value="secret-password" data-i18n="secretPassword"></option>
+          <option value="secret" data-i18n="secretVPS"></option>
         </select>
       </label>
       <p id="secretHint" hidden data-i18n="secretHint"></p>
       <label><span data-i18n="componentName"></span><input id="buildName" required maxlength="128" data-placeholder="exampleBuild"></label>
       <label><span data-i18n="version"></span><input id="buildVersion" required maxlength="29" placeholder="1.0.0"></label>
+      <div id="publicKeys" hidden>
+        <div class="bar keyHeading">
+          <strong data-i18n="recipientVPS"></strong>
+          <span id="recipientCount" role="status"></span>
+          <button type="button" id="refreshRecipients" data-title="refreshKeys" data-aria="refreshKeys"><svg><use href="#refresh"/></svg></button>
+        </div>
+        <div id="recipientList" role="group" data-aria="recipientVPS"></div>
+        <p id="keyHelp" data-i18n="keyHelp"></p>
+        <details id="extraRecipients">
+          <summary data-i18n="extraKeys"></summary>
+          <label><span data-i18n="publicKeys"></span>
+            <input id="recipients" autocomplete="off" spellcheck="false" placeholder="age1…">
+          </label>
+        </details>
+      </div>
       <label><span data-i18n="file"></span><span class="filePicker">
         <input type="file" required id="buildFile" aria-describedby="secretHint">
         <span data-i18n="chooseFile"></span><span id="fileName" data-i18n="noFile"></span>
       </span></label>
+      <div id="passwordFields" hidden>
+        <label><span data-i18n="secretPasswordLabel"></span><input id="uploadPassword" type="password" autocomplete="new-password"></label>
+        <label><span data-i18n="repeatPassword"></span><input id="repeatPassword" type="password" autocomplete="new-password"></label>
+      </div>
       <p class="error" role="alert" id="uploadError"></p>
       <div class="bar"><button type="button" id="cancelUpload" data-i18n="cancel"></button><button class="primary" id="publishBuild" data-i18n="publish"></button></div>
+    </form>
+  </dialog>
+  <dialog id="decryptDialog" aria-labelledby="decryptTitle">
+    <h2 id="decryptTitle" data-i18n="decryptDownload"></h2>
+    <p id="decryptRef"></p>
+    <form id="decryptForm" novalidate>
+      <label><span data-i18n="secretPasswordLabel"></span><input id="downloadPassword" type="password" autocomplete="off" required autofocus></label>
+      <p data-i18n="localDecrypt"></p>
+      <p class="error" role="alert" id="decryptError"></p>
+      <div class="bar"><button id="decryptCancel" type="button" data-i18n="cancel"></button><button class="primary" id="decryptSave" data-i18n="decryptDownload"></button></div>
     </form>
   </dialog>
   <dialog id="releaseDialog" aria-labelledby="releaseTitle">

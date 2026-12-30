@@ -31,11 +31,12 @@ type updateStatus struct {
 }
 
 type clientActivity struct {
-	Manual  []manualUpdate `json:"manual,omitempty"`
-	Seen    int64          `json:"seen"`
-	Online  bool           `json:"online"`
-	Updates []updateStatus `json:"updates,omitempty"`
-	Errors  []updateStatus `json:"errors,omitempty"`
+	AgePublicKey string         `json:"age_public_key,omitempty"`
+	Manual       []manualUpdate `json:"manual,omitempty"`
+	Seen         int64          `json:"seen"`
+	Online       bool           `json:"online"`
+	Updates      []updateStatus `json:"updates,omitempty"`
+	Errors       []updateStatus `json:"errors,omitempty"`
 }
 
 func (p accessPolicy) touch(r *http.Request, name string) error {
@@ -177,8 +178,8 @@ func (p accessPolicy) activities(ctx context.Context, now int64) (map[string]*cl
 	}
 	defer tx.Rollback()
 	out := make(map[string]*clientActivity)
-	rows, err := tx.QueryContext(ctx, `SELECT name,coalesce(seen,0),coalesce(poll_ms,0)
-		FROM clients LEFT JOIN activity ON name=client`)
+	rows, err := tx.QueryContext(ctx, `SELECT name,coalesce(seen,0),coalesce(poll_ms,0),coalesce(public_key,'')
+		FROM clients LEFT JOIN activity ON name=activity.client LEFT JOIN agent_keys ON name=agent_keys.client`)
 	if err != nil {
 		return nil, err
 	}
@@ -187,7 +188,7 @@ func (p accessPolicy) activities(ctx context.Context, now int64) (map[string]*cl
 		var name string
 		var poll int64
 		var a clientActivity
-		if err := rows.Scan(&name, &a.Seen, &poll); err != nil {
+		if err := rows.Scan(&name, &a.Seen, &poll, &a.AgePublicKey); err != nil {
 			return nil, err
 		}
 		a.Online = a.Seen > 0 && now-a.Seen <= max(90000, 3*poll)
