@@ -10,6 +10,7 @@
   <script defer src="releases.js"></script>
   <script defer src="status.js"></script>
   <script defer src="install.js"></script>
+  <script defer src="storage.js"></script>
 </head>
 <body>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -34,6 +35,7 @@
     <nav id="sections" hidden>
       <button id="clientNav" aria-current="page"><svg><use href="#server"/></svg><span data-i18n="clients"></span></button>
       <button id="releaseNav"><svg><use href="#cube"/></svg><span data-i18n="files"></span></button>
+      <button id="storageNav"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3h4l.7 2.4 2 .9L19 5.2l2 3.5-1.9 1.8v3l1.9 1.8-2 3.5-2.3-1.1-2 .9L14 21h-4l-.7-2.4-2-.9L5 18.8l-2-3.5 1.9-1.8v-3L3 8.7l2-3.5 2.3 1.1 2-.9z"/><circle cx="12" cy="12" r="3"/></svg><span data-i18n="settingsNav"></span></button>
     </nav>
     <span id="host"></span>
     <select id="language" data-aria="language" data-title="language">
@@ -168,6 +170,82 @@
       </div>
       <div id="totals"></div>
       <div id="files"></div>
+    </div>
+  </main>
+  <main id="storage" class="wrap" hidden>
+    <div class="bar heading">
+      <h1 data-i18n="settingsNav"></h1>
+      <button id="refreshStorage" data-title="refreshStorage" data-aria="refreshStorage"><svg><use href="#refresh"/></svg></button>
+    </div>
+    <p id="storageError" class="error" role="alert"></p>
+    <div class="storageGrid" id="storageContent" hidden>
+      <section class="storageCard">
+        <h2 data-i18n="storageTitle"></h2>
+        <p data-i18n="storageIntro"></p>
+        <form id="storageForm" autocomplete="off">
+          <fieldset id="storageFields">
+            <legend data-i18n="storeDestination"></legend>
+            <div class="storeChoices">
+              <label><input type="radio" name="destination" value="disk" id="useDisk"><span data-i18n="storeDisk"></span></label>
+              <label><input type="radio" name="destination" value="s3" id="useS3"><span>Amazon S3</span></label>
+            </div>
+            <div id="storageS3" hidden>
+              <div class="storagePair">
+                <label>Bucket<input id="storageBucket" placeholder="infrared-prod" required></label>
+                <label><span data-i18n="storageRegion"></span><input id="storageRegion" placeholder="eu-west-1" required></label>
+              </div>
+              <details id="storageAdvanced">
+                <summary data-i18n="storageAdvanced"></summary>
+                <label><span data-i18n="storagePrefix"></span><input id="storagePrefix" placeholder="prod/apps"></label>
+                <label>Endpoint<input type="url" id="storageEndpoint" placeholder="https://s3.example.org" spellcheck="false"></label>
+                <label class="check"><input type="checkbox" id="storagePathStyle"><span data-i18n="storagePathStyle"></span></label>
+              </details>
+              <div id="storageAuth">
+                <label for="storageCredentialMode" data-i18n="storageAuthMode"></label>
+                <select id="storageCredentialMode">
+                  <option value="server" data-i18n="storageServerKeys"></option>
+                  <option value="saved" data-i18n="storageSavedKeys" id="storageSavedOption" hidden></option>
+                  <option value="keys" data-i18n="storageNewKeys"></option>
+                </select>
+                <p id="storageAuthHint"></p>
+                <div id="storageKeyFields" hidden>
+                  <label>Access Key ID<input id="storageAccessKey" autocapitalize="off" autocomplete="off" spellcheck="false" maxlength="256"></label>
+                  <label>Secret Access Key<input type="password" id="storageSecretKey" autocomplete="new-password" spellcheck="false" maxlength="1024"></label>
+                  <label><span data-i18n="storageSessionToken"></span><input type="password" id="storageSessionToken" autocomplete="off" spellcheck="false" maxlength="16384"></label>
+                </div>
+              </div>
+            </div>
+            <p id="storageDiskHint" data-i18n="storageDiskHint"></p>
+            <button type="submit" class="primary" id="checkStorage" data-i18n="storageCheck"></button>
+          </fieldset>
+        </form>
+        <p id="storagePinned" hidden></p>
+        <button id="adoptStorage" data-i18n="storageAdopt" hidden></button>
+      </section>
+      <section class="storageCard">
+        <div class="storageCurrent">
+          <h3 data-i18n="storageCurrent"></h3>
+          <strong id="activeStore"></strong>
+          <p id="activePath"></p>
+          <div class="storeTarget"><span data-i18n="storeDestination"></span>
+            <b id="storageDestination"></b>
+          </div>
+        </div>
+        <div aria-live="polite">
+          <h3 id="storagePhase"></h3>
+          <p id="storageHint"></p>
+          <progress id="storageProgress" data-aria="storageProgress" hidden></progress>
+        </div>
+        <dl id="storageCounts" hidden>
+          <div><dt data-i18n="storagePending"></dt><dd id="pendingCount"></dd></div>
+          <div><dt data-i18n="storageVerified"></dt><dd id="verifiedCount"></dd></div>
+          <div><dt data-i18n="storageConflicts"></dt><dd id="conflictsCount"></dd></div>
+          <div><dt data-i18n="storageFailed"></dt><dd id="failedCount"></dd></div>
+        </dl>
+        <div id="storageIssues" hidden><h3 data-i18n="storageIssues"></h3><ul id="storageList"></ul></div>
+        <button class="primary" id="migrateStorage" hidden data-i18n="storageMigrate"></button>
+        <button class="primary" id="activateStorage" hidden data-i18n="storageActivate"></button>
+      </section>
     </div>
   </main>
   <dialog id="installDialog" aria-labelledby="installTitle">

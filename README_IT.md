@@ -6,7 +6,7 @@ Infrared distribuisce build, configurazioni, segreti cifrati e immagini Docker
 su Linux e macOS con un unico binario Go.
 La console web e gli agenti usano le API del server. SQLite conserva client, hash
 dei token, permessi e piani operativi. Puoi salvare le release sul disco locale
-con `-data` oppure in un bucket S3 privato con `-s3-bucket`.
+con `-data` oppure in un bucket S3 privato da **Impostazioni → Archiviazione**.
 
 ## Prova locale
 
@@ -72,10 +72,106 @@ infrared serve -web -data /srv/infrared -listen :8443 -cert /etc/infrared/fullch
 
 ### Salvare le release su S3
 
-Per impostazione predefinita `-data` vale `./data`. Per usare S3, crea un bucket
-privato e assegna a Infrared un prefisso dedicato. Configura la regione e le
-credenziali sul server con un ruolo IAM, un profilo AWS o le variabili d'ambiente
-dell'[SDK AWS per Go](https://docs.aws.amazon.com/sdk-for-go/v2/developer-guide/configure-gosdk.html).
+Infrared parte con il disco locale e `./data` come directory predefinita. Con
+`INFRARED_ADMIN_TOKEN` già impostato, avvia la console dalla directory di Infrared.
+
+```sh
+infrared serve -web
+```
+
+1. In **Impostazioni → Archiviazione**, scegli **Amazon S3** e inserisci il nome
+   di un bucket privato esistente e la regione. In **Opzioni avanzate** puoi impostare
+   prefisso, endpoint e indirizzamento *path-style* per un provider compatibile.
+2. In [Credenziali S3](#configurare-le-credenziali-s3-dalla-console) scegli le chiavi da usare. Premi **Salva e verifica connessione**. Il server salva la destinazione in SQLite,
+   controlla l’accesso al bucket e confronta le versioni dell’archivio attivo con gli oggetti presenti.
+   Se ci sono errori o conflitti, controlla le versioni elencate e i log del server.
+
+   ![Verifica del bucket con otto versioni da copiare e disco locale ancora attivo](docs/screenshots/it/storage.png)
+
+3. Se ci sono versioni da copiare, premi **Avvia migrazione**. La copia continua
+   anche se chiudi la pagina. Puoi seguirla tornando in **Impostazioni**.
+4. Quando tutte le versioni risultano verificate, premi **Attiva archivio** e conferma.
+   Durante la verifica finale il server sospende caricamenti ed eliminazioni, mentre
+   i download continuano. Se rileva nuove versioni nell’archivio attivo, le mostra tra
+   quelle da copiare. Ripeti la migrazione prima di attivare la destinazione.
+
+#### Migrare da S3 al disco o a un altro bucket
+
+La console usa come **origine** l’archivio attivo mostrato nella scheda di destra.
+La destinazione viene salvata separatamente in SQLite. In **Impostazioni → Archiviazione**
+puoi scegliere una delle due destinazioni.
+
+- **Disco locale** ripristina le release nella directory `-data` del server. Premi
+  **Confronta con il disco locale** per individuare le versioni mancanti, comprese
+  quelle pubblicate quando S3 era già attivo.
+- **Amazon S3** permette di scegliere un altro bucket o prefisso. Inserisci i dati
+  della destinazione e premi **Salva e verifica connessione**. Puoi usare credenziali
+  ed endpoint distinti per i due bucket. Il server trasferisce una versione alla
+  volta e usa in `TMPDIR` lo spazio per il singolo file da copiare.
+
+![Confronto fra il bucket S3 attivo e il nuovo bucket, con otto versioni da copiare](docs/screenshots/it/transfer.png)
+
+Premi **Avvia migrazione** per copiare le versioni mancanti. Infrared conserva i
+contenuti, il JSON originale della release, il tipo del componente e i dati delle
+immagini Docker. I Secret vengono copiati nella forma cifrata originale. La verifica
+confronta dimensione, SHA-256 e metadati per ogni nome e versione. Puoi ripetere
+l’operazione dopo un’interruzione. Infrared verifica le copie già presenti e
+segnala i conflitti senza sovrascriverle.
+
+Premi **Attiva archivio** dopo la verifica di tutte le versioni. Il catalogo di
+destinazione include anche le versioni che conteneva già. La copia di origine resta
+disponibile. Il cambio di archivio riguarda tutti i client in tempo reale. Per
+versioni si intendono le release Infrared identificate da `nome@X.Y.Z`. La cronologia
+interna del provider S3, i permessi e la configurazione del bucket restano sul provider.
+SQLite conserva client, piani e stato sul server.
+
+#### Configurare le credenziali S3 dalla console
+
+In **Impostazioni → Archiviazione → Amazon S3**, apri **Credenziali S3** e scegli
+**Inserisci nuove chiavi**. Inserisci **Access Key ID** e **Secret Access Key**.
+Per le credenziali temporanee aggiungi anche **Session Token**. Alla scadenza
+sostituisci le credenziali dalla stessa pagina. Il server può usare queste chiavi
+anche senza variabili AWS.
+
+![Campi per inserire le chiavi S3 e il token di sessione opzionale](docs/screenshots/it/storage-keys.png)
+
+Premi **Salva e verifica connessione**. La console svuota i campi e mostra
+**Chiavi salvate**. Puoi riutilizzarle per lo stesso endpoint oppure selezionare
+**Inserisci nuove chiavi** per sostituirle. Dopo la verifica, premi **Attiva archivio**
+per usare le nuove chiavi. Fino a quel momento l’archivio attivo usa le credenziali
+precedenti. Se cambi endpoint, inserisci di nuovo le chiavi per il nuovo servizio.
+
+Infrared cifra le credenziali in SQLite con age. Al primo salvataggio genera
+automaticamente una chiave privata accanto al database, per esempio
+`./data/infrared.db.s3.key`. Conserva una copia protetta di questo file insieme
+al backup del database. Il file richiede permessi `0600` o `0400`. La console
+e le API indicano se sono presenti chiavi salvate. I comandi che leggono le
+impostazioni SQLite devono poter leggere anche il file della chiave.
+
+Con **Credenziali del server** Infrared usa il ruolo IAM, il profilo AWS o le
+variabili d’ambiente. Anche i comandi con flag S3 espliciti usano la configurazione
+dell’[SDK AWS per Go](https://docs.aws.amazon.com/sdk-for-go/v2/developer-guide/configure-gosdk.html).
+Gli agenti continuano a usare i token Infrared.
+
+#### Riutilizzare le impostazioni dalla CLI
+
+Dopo aver salvato la destinazione puoi verificare o avviare la copia anche da shell.
+`migrate-s3` legge il bucket salvato per la migrazione. `serve` e `publish` usano
+l'archivio attivo. Attiva S3 dalla console dopo la verifica.
+
+```sh
+infrared migrate-s3 -dry-run
+infrared migrate-s3
+infrared publish -file ./dist/api api-linux-amd64@1.2.0
+```
+
+Usa la stessa directory di lavoro del server oppure specifica `-data` e l'eventuale
+`-db` personalizzato. I flag S3 espliciti hanno precedenza per il singolo comando.
+Se avvii già il server con `-s3-bucket`, puoi premere **Salva configurazione attiva**
+per importare i valori in SQLite. Al prossimo avvio ometti i flag S3 per gestirli
+dalla console.
+
+#### Configurazione esplicita per script e CI
 
 ```sh
 export AWS_REGION=eu-west-1
@@ -109,7 +205,35 @@ anche al completamento di un caricamento multipart, e le eliminazioni con `If-Ma
   temporanea per verificare il file. Dimensiona `TMPDIR` per gli invii simultanei.
 - Ogni avvio usa un solo archivio. Abilitando S3, il catalogo mostra le versioni
   del prefisso scelto. Le release già sul disco restano nella directory originale.
-  Per renderle disponibili su S3, ripubblicale con gli stessi nomi e versioni.
+
+#### Migrare tutte le release dal disco a S3
+
+Indica con `-data` la directory che contiene le cartelle dei componenti. Usa lo
+stesso bucket, prefisso e regione che passerai a `serve`. Sospendi pubblicazioni
+ed eliminazioni durante la copia per mantenere stabile il catalogo.
+
+```sh
+export AWS_REGION=eu-west-1
+infrared migrate-s3 -data /srv/infrared -s3-bucket esempio-infrared -s3-prefix prod -dry-run
+infrared migrate-s3 -data /srv/infrared -s3-bucket esempio-infrared -s3-prefix prod
+```
+
+Con `-dry-run` Infrared controlla le release locali e confronta quelle già presenti
+su S3. Togliendo il flag copia tutte le versioni mancanti. Per ciascuna conserva
+il file originale e i metadati di `release.json`, inclusi SHA-256, dimensione,
+tag e ID Docker, tipo di Secret e protezione con password. I Secret restano cifrati
+con le password o le chiavi dei destinatari originali.
+
+Il comando verifica dimensione e SHA-256 in locale e rilegge gli oggetti da S3
+per controllarne contenuto e metadati. Anche la simulazione scarica gli oggetti
+già presenti per verificarli. Puoi interrompere il trasferimento e rilanciare lo
+stesso comando. Infrared salta le release identiche e segnala i conflitti per nome
+e versione, conservando entrambe le copie. Prosegue con le altre versioni e termina
+con codice di errore se una verifica o una copia fallisce.
+
+Se usi solo i flag, dopo un riepilogo con zero errori riavvia `infrared serve` con i parametri S3 usati
+per la migrazione. Mantieni i percorsi originali di `-data` e dell'eventuale `-db`
+per riutilizzare SQLite. La copia locale delle release resta disponibile su disco.
 
 ## Permessi e piano agente
 
@@ -362,8 +486,22 @@ release usa invece il suo SHA-256 tra virgolette in `If-Match`. Se ricevi `412`,
 ricarica i dati prima di riprovare. Le richieste di configurazione hanno un limite
 di 1 MiB. I file usano il limite `-max-push-bytes`.
 
+Per confrontare il disco con l’archivio attivo invia `{"target":"disk"}` a `POST /admin/api/storage/check`. Per le operazioni sull’archivio usa in `If-Match` la revisione restituita da `GET /admin/api/storage`. La verifica accetta ad esempio `{"target":"s3","s3":{"bucket":"esempio-infrared","region":"eu-west-1"}}`. Interroga lo stesso GET fino a `running: false`.
+
+Per impostare le chiavi via API aggiungi al corpo di `POST /admin/api/storage/check`
+il campo `credentials` accanto a `s3`. Con `mode: keys` invia `access_key_id`,
+`secret_access_key` ed eventualmente `session_token`. Per riutilizzare le chiavi
+manda `{"mode":"saved"}`, per il ruolo o il profilo del server `{"mode":"server"}`.
+Lo stato riporta `saved_keys` per la destinazione proposta e `active_keys` per
+l'archivio in uso.
+
 | Metodo e percorso | Token | Funzione |
 |---|---|---|
+| `GET /admin/api/storage` | Amministratore | Stato della verifica, avanzamento della migrazione e revisione |
+| `POST /admin/api/storage/check` | Amministratore | Salva la destinazione e verifica il catalogo in background |
+| `POST /admin/api/storage/migrate` | Amministratore | Copia e verifica le versioni mancanti dall’archivio attivo |
+| `POST /admin/api/storage/activate` | Amministratore | Ripete la verifica e attiva la destinazione |
+| `POST /admin/api/storage/adopt` | Amministratore | Salva in SQLite i flag S3 del server in esecuzione |
 | `GET /admin/api/clients` | Amministratore | Client, permessi, piani, catalogo e revisione |
 | `GET /admin/api/status` | Amministratore | Stato, chiave pubblica `age_public_key` se registrata, versioni, errori e aggiornamenti manuali |
 | `POST /admin/api/clients/{name}/updates/{component}` | Amministratore | Aggiorna un componente del piano con versione facoltativa, risposta `202` e `ETag` aggiornato |
@@ -428,11 +566,11 @@ I flag `serve -clients`, `-readers`, `-publishers` e `agent -config` e il token
 condiviso del server sono stati rimossi. I file YAML sono usati solo per l'importazione.
 
 1. Avvia il server con `-web`. Se non ci sono client, scegli **Importa clients.yaml**
-   con il [formato unificato](clients.example.yaml). Gli hash restano validi.
+   con il [formato unificato](examples/clients.example.yaml). Gli hash restano validi.
    Se usavi i due vecchi file, converti `components` in `read` o `write` e conserva
    nomi e token univoci. Se usavi un token condiviso, crea un client per VPS.
 2. Per ogni VPS seleziona **Piano agente → Importa client.yaml** e carica il
-   [vecchio piano](client.example.yaml) con percorsi assoluti. L'importazione sostituisce
+   [vecchio piano](examples/client.example.yaml) con percorsi assoluti. L'importazione sostituisce
    il piano dopo la conferma. Il campo `server` viene ignorato. Le due API di importazione
    accettano lo YAML direttamente nel corpo della richiesta.
 3. Aggiorna il binario e l'unità systemd delle VPS, imposta URL e token e riavvia
@@ -566,6 +704,18 @@ versione al loro prossimo avvio. Il confronto con la release più alta si basa s
 contenuto del binario locale. Pubblica prima la versione in uso per evitare di
 tornare a una build più vecchia presente sul server.
 
+## Struttura del progetto
+
+Compila dalla radice del modulo. Il punto di ingresso in `main.go` richiama
+`internal/app`, che gestisce i comandi CLI, le API HTTP, i permessi e SQLite.
+
+- `internal/agent/` esegue il client, installa le release e riavvia i servizi.
+- `internal/storage/` gestisce le release su disco e su S3 e le migrazioni.
+- `internal/protocol/` definisce i dati e le regole di validazione comuni a server e agenti.
+- `internal/secrets/` gestisce le identità age e le intestazioni dei file cifrati.
+- `web/` contiene la console e le risorse incorporate nel binario.
+- `examples/` contiene esempi YAML per importare client e piani di installazione.
+
 ### Ricompilare la libreria age del browser
 
 Il binario Go include `web/age-worker.js`. Per aggiornare il worker dopo una modifica
@@ -624,9 +774,9 @@ versionamento, scritture interrotte, installazioni ripetute, rollback, download 
 controllo periodico, migrazione YAML, persistenza SQLite, aggiornamenti simultanei, errori parziali,
 riavvii selettivi e rifiuto di un autoaggiornamento non valido.
 
-Il test di integrazione richiede un servizio S3 locale isolato con un bucket
+Il test tra bucket crea e rimuove un secondo bucket temporaneo. Il test di integrazione richiede un servizio S3 locale isolato con un bucket
 `infrared-test` già creato e con chiave di accesso e chiave segreta entrambe impostate a `test`.
 
 ```sh
-INFRARED_TEST_S3_ENDPOINT=http://127.0.0.1:9000 go test -race -run TestS3 -count=1 .
+INFRARED_TEST_S3_ENDPOINT=http://127.0.0.1:9000 go test -race -run TestS3 -count=1 ./...
 ```

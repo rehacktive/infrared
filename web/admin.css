@@ -311,3 +311,61 @@ header .brand:has(+ nav:not([hidden])) { margin-right: 28px }
   .observations td[data-label]::before { content: attr(data-label) }
   .observations td::before { display: block; font-size: 12px; color: var(--muted); font-weight: 400; margin-bottom: 4px }
 }
+
+/* Storage settings */
+.storageGrid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0,1fr); align-items: start; gap: 24px; padding-bottom: 48px }
+.storageCard { background: white; border-radius: 16px; border: 1px solid var(--line); box-shadow: 0 3px 6px #27303d05; padding: 28px }
+#storageForm fieldset { border: 0; padding: 0; margin: 24px 0 0; min-width: 0 }
+#storageForm legend { font-weight: 600; padding: 0; margin-bottom: 8px }
+#storageForm label { margin: 0 }
+#storageForm input:not([type=radio],[type=checkbox]) { margin-top: 6px; font-weight: 400 }
+#storageForm input[type=radio], #storageForm input[type=checkbox] { width: 16px; height: 16px; min-height: 0; margin: 0; accent-color: var(--red) }
+.storeChoices, .storagePair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px }
+.storeChoices label, #storageForm .check { display: flex; align-items: center; gap: 10px; cursor: pointer }
+.storeChoices label { border: 1px solid var(--line); border-radius: 10px; padding: 14px }
+.storeChoices label:has(:checked) { color: #b62028; border-color: #e85c5d; background: var(--pink) }
+#storageS3, #storageDiskHint { margin-top: 20px }
+#storageS3 details { margin: 20px 0; border-block: 1px solid var(--line); padding: 15px 0 }
+#storageS3 details label { margin: 14px 0 2px }
+#storageS3 summary { cursor: pointer; font-weight: 600 }
+#storageForm p, #storageHint, #activePath { font-size: 13px }
+#storagePinned { color: #9c5418; margin-top: 18px }
+.storageCard button { margin-top: 22px; white-space: normal }
+.storageCurrent { padding-bottom: 22px; margin-bottom: 22px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere }
+.storageCurrent h3 { color: var(--muted); font-size: 13px; font-weight: 550; margin-bottom: 7px }
+.storageCurrent strong { font-size: 17px; letter-spacing: -.02em }
+.storageCurrent strong::before { content: ""; display: inline-block; vertical-align: middle; margin-right: 10px; width: 9px; height: 9px; border-radius: 50%; background: #198453; box-shadow: 0 0 0 4px #e6f7ef }
+#storageCounts { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; margin: 18px 0 0 }
+#storageCounts div { border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px }
+#storageCounts dt { color: var(--muted); font-size: 13px }
+#storageCounts dd { font-weight: 650; font-size: 21px; margin: 0 }
+#storageProgress { width: 100%; accent-color: var(--red); display: block; margin-top: 16px }
+#storagePhase.danger { color: #bd1d27 }
+#storageIssues { margin-top: 18px }
+#storageList { margin-bottom: 0; max-height: 200px; overflow: auto; overflow-wrap: anywhere; padding-left: 20px }
+#storageError { margin: 0 0 15px }
+@media (max-width: 930px) {
+  #host:has(+ #language + #logout:not([hidden])) {display:none}
+  header .brand:has(+ nav:not([hidden])) { margin-right: auto }
+}
+@media (max-width: 790px) {
+  .storageGrid { grid-template-columns: 1fr; gap: 16px }
+  .storageCard { padding: 20px }
+  #sections button { padding: 0 6px; gap: 4px }
+}
+@media (max-width: 510px) {
+  #sections button { font-size: 13px; padding: 0 3px }
+  #sections svg {display:none}
+  .storagePair {grid-template-columns:1fr}
+  .storeChoices label {padding: 10px; gap: 6px}
+}
+
+#storageAuth {margin-top: 18px}
+#storageAuth select {margin: 6px 0 2px}
+#storageAuthHint {line-height: 1.55}
+#storageKeyFields label {margin-top: 14px}
+#storageKeyFields input {font-family: ui-monospace, monospace; font-size: 13px}
+
+.storeTarget { display: flex; flex-wrap: wrap; gap: 5px 16px; margin-top: 16px; align-items: baseline; font-size: 13px; overflow-wrap: anywhere }
+.storeTarget span { color: var(--muted) }
+.storeTarget b { font-weight: 600 }

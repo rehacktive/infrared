@@ -543,14 +543,17 @@ byId("uploadForm").onsubmit = async event => {
 byId("releaseNav").onclick = async () => {
   if (!byId("library").hidden || !await canDiscard()) return;
   dirty = false;
+  closeStorage();
   byId("dashboard").hidden = true;
   byId("library").hidden = false;
   byId("clientNav").removeAttribute("aria-current");
   byId("releaseNav").setAttribute("aria-current", "page");
   loadFiles();
 };
-byId("clientNav").onclick = () => {
-  if (byId("library").hidden) return;
+byId("clientNav").onclick = async () => {
+  if (!byId("dashboard").hidden || !await canDiscard()) return;
+  dirty = false;
+  closeStorage();
   byId("library").hidden = true;
   byId("dashboard").hidden = false;
   byId("clientNav").setAttribute("aria-current", "page");

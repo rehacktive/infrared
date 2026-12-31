@@ -7,3 +7,4 @@
 *.db-journal
 *.db-wal
 *.db-shm
+*.s3.key

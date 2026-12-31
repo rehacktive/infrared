@@ -11,6 +11,7 @@ byId("host").textContent = location.host;
 
 // Refresh generated labels without rebuilding the form or discarding edits.
 function refreshLanguage() {
+  if (!byId("storage").hidden) renderStorage();
   if (!byId("library").hidden) renderFiles();
   if (byId("upload").open) renderRecipients();
   if (byId("dashboard").hidden) return;
@@ -30,6 +31,7 @@ function clearSession() {
   notices.clear();
   resetActivity();
   resetLibrary();
+  closeStorage();
   admin = revision = selected = "";
   clients = catalog = {};
   planReleases = [];
@@ -219,6 +221,12 @@ async function request(change, file) {
     }
   } catch (error) {
     const login = !byId("login").hidden;
+    if (admin && !change && error.message === "Catalogo non disponibile.") {
+      byId("login").hidden = true;
+      byId("sections").hidden = byId("logout").hidden = false;
+      await openStorage();
+      return;
+    }
     if (login) admin = "";
     notifyUI(login ? "authError" : "error", "diagnostic", error);
   } finally {
