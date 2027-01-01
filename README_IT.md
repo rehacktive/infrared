@@ -24,7 +24,7 @@ echo 'demo' > /tmp/infrared-demo.txt
 ```
 
 Apri [la console](http://127.0.0.1:8080/admin/) e accedi con il token appena generato.
-Usa il selettore in alto a destra per passare da **Italiano** a **English**.
+Vai in **Impostazioni → Lingua** per passare da **Italiano** a **English**.
 Il browser ricorda la scelta. Le schermate mostrano dati di esempio.
 
 1. Premi **Nuovo client**, scegli un nome come `vps-milano` e abilita la lettura di `demo`.

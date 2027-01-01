@@ -36,7 +36,6 @@ header .bar { height: 72px }
 .brand svg { width: 34px; height: 34px; color: #eb3839; stroke: none }
 #host { color: var(--muted); font: 13px ui-monospace, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 #host::before { content: ""; display: inline-block; background: #22a36a; width: 7px; height: 7px; border-radius: 50%; margin: 2px 9px 2px 4px; box-shadow: 0 0 0 4px #e6f7ef }
-#language { width: auto; margin: 0; min-height: 34px; padding: 6px 9px; font-size: 13px; font-weight: 550; cursor: pointer }
 #logout { min-height: 34px }
 .icon, .node { display: grid; place-items: center; background: var(--pink); color: var(--red); border-radius: 12px; width: 46px; height: 46px; flex: none }
 .icon svg, .node svg { width: 24px; height: 24px }
@@ -313,6 +312,9 @@ header .brand:has(+ nav:not([hidden])) { margin-right: 28px }
 }
 
 /* Storage settings */
+#storage .heading { flex-wrap: wrap }
+.languageSetting { margin: 0 }
+#language { width: auto; margin: 0; min-height: 34px; padding: 6px 9px; font-size: 13px; font-weight: 550; cursor: pointer }
 .storageGrid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0,1fr); align-items: start; gap: 24px; padding-bottom: 48px }
 .storageCard { background: white; border-radius: 16px; border: 1px solid var(--line); box-shadow: 0 3px 6px #27303d05; padding: 28px }
 #storageForm fieldset { border: 0; padding: 0; margin: 24px 0 0; min-width: 0 }
@@ -345,7 +347,7 @@ header .brand:has(+ nav:not([hidden])) { margin-right: 28px }
 #storageList { margin-bottom: 0; max-height: 200px; overflow: auto; overflow-wrap: anywhere; padding-left: 20px }
 #storageError { margin: 0 0 15px }
 @media (max-width: 930px) {
-  #host:has(+ #language + #logout:not([hidden])) {display:none}
+  #host:has(+ #logout:not([hidden])) {display:none}
   header .brand:has(+ nav:not([hidden])) { margin-right: auto }
 }
 @media (max-width: 790px) {

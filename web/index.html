@@ -38,10 +38,6 @@
       <button id="storageNav"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3h4l.7 2.4 2 .9L19 5.2l2 3.5-1.9 1.8v3l1.9 1.8-2 3.5-2.3-1.1-2 .9L14 21h-4l-.7-2.4-2-.9L5 18.8l-2-3.5 1.9-1.8v-3L3 8.7l2-3.5 2.3 1.1 2-.9z"/><circle cx="12" cy="12" r="3"/></svg><span data-i18n="settingsNav"></span></button>
     </nav>
     <span id="host"></span>
-    <select id="language" data-aria="language" data-title="language">
-      <option value="it" lang="it">Italiano</option>
-      <option value="en" lang="en">English</option>
-    </select>
     <button id="logout" hidden data-aria="logout"><svg><use href="#exit"/></svg><span data-i18n="logout"></span></button>
   </div></header>
   <main id="login">
@@ -175,6 +171,13 @@
   <main id="storage" class="wrap" hidden>
     <div class="bar heading">
       <h1 data-i18n="settingsNav"></h1>
+      <label class="bar languageSetting">
+        <span data-i18n="language"></span>
+        <select id="language">
+          <option value="it" lang="it">Italiano</option>
+          <option value="en" lang="en">English</option>
+        </select>
+      </label>
       <button id="refreshStorage" data-title="refreshStorage" data-aria="refreshStorage"><svg><use href="#refresh"/></svg></button>
     </div>
     <p id="storageError" class="error" role="alert"></p>

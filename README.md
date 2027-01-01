@@ -23,7 +23,7 @@ echo 'demo' > /tmp/infrared-demo.txt
 ```
 
 Open [the console](http://127.0.0.1:8080/admin/) and sign in with the admin token.
-Use the language selector at the top right to switch between **English** and **Italiano**.
+Go to **Settings → Language** to switch between **English** and **Italiano**.
 The browser remembers your choice. The screenshots use sample data.
 
 1. Click **New client**, choose a name such as `vps-milano` and allow read access to `demo`.
